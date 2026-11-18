@@ -1,0 +1,174 @@
+[
+  {
+    "case": "ui-covertype",
+    "pid": 12872,
+    "status": "failed",
+    "steps": [
+      {
+        "name": "Import full 581,012 \u00d7 55 through UI",
+        "status": "passed",
+        "seconds": 35.292,
+        "cpu_seconds": 40.5312,
+        "peak_working_set_mb": 1563.07,
+        "peak_private_mb": 2361.39,
+        "details": {
+          "event_loop_max_gap_ms": 25822.4,
+          "event_loop_p95_gap_ms": 23.7,
+          "heartbeat_samples": 471,
+          "gaps_over_200ms": 1,
+          "responsiveness_budget_ms": 200,
+          "budget_met": false
+        }
+      },
+      {
+        "name": "Open full-width dataset page",
+        "status": "passed",
+        "seconds": 0.9936,
+        "cpu_seconds": 0.2031,
+        "peak_working_set_mb": 1062.03,
+        "peak_private_mb": 1760.9,
+        "details": {
+          "event_loop_max_gap_ms": 20.8,
+          "event_loop_p95_gap_ms": 20.6,
+          "heartbeat_samples": 51,
+          "gaps_over_200ms": 0,
+          "responsiveness_budget_ms": 200,
+          "budget_met": true
+        }
+      },
+      {
+        "name": "Last-page navigation",
+        "status": "passed",
+        "seconds": 0.6546,
+        "cpu_seconds": 0.3125,
+        "peak_working_set_mb": 1495.68,
+        "peak_private_mb": 2249.52,
+        "details": {
+          "event_loop_max_gap_ms": 293.4,
+          "event_loop_p95_gap_ms": 20.8,
+          "heartbeat_samples": 20,
+          "gaps_over_200ms": 1,
+          "responsiveness_budget_ms": 200,
+          "budget_met": false
+        }
+      },
+      {
+        "name": "Sort all rows by elevation",
+        "status": "passed",
+        "seconds": 1.8633,
+        "cpu_seconds": 0.6875,
+        "peak_working_set_mb": 1545.79,
+        "peak_private_mb": 2267.67,
+        "details": {
+          "event_loop_max_gap_ms": 549.0,
+          "event_loop_p95_gap_ms": 20.9,
+          "heartbeat_samples": 68,
+          "gaps_over_200ms": 1,
+          "responsiveness_budget_ms": 200,
+          "budget_met": false
+        }
+      },
+      {
+        "name": "Search all columns over full dataset",
+        "status": "failed",
+        "seconds": 12.1497,
+        "cpu_seconds": 12.1406,
+        "peak_working_set_mb": 1440.4,
+        "peak_private_mb": 2252.91,
+        "error": "TimeoutError: Embedded UI JavaScript did not respond."
+      },
+      {
+        "name": "Source integrity after UI acceptance",
+        "status": "passed",
+        "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6",
+        "preserved": true
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded.",
+    "error": "Traceback (most recent call last):\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 60, in run\n    action('Search all columns over full dataset',\"cmd('table_query',{search:'99999999',page:0});true\",'state.dataset.filtered_rows===0')\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 46, in action\n    return r.step(name,work)\n           ~~~~~~^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\benchmark_large_data.py\", line 87, in step\n    warnings.simplefilter('always')\n              ^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 38, in work\n    js(code);wait_for(window,condition,timeout=180)\n    ~~^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 26, in <lambda>\n    js=lambda code:evaluate(window,code)\n                   ~~~~~~~~^^^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\src\\mlstudio\\ui_smoke.py\", line 19, in evaluate\n    raise TimeoutError(\"Embedded UI JavaScript did not respond.\")\nTimeoutError: Embedded UI JavaScript did not respond.\n"
+  },
+  {
+    "case": "guards",
+    "pid": 9508,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.3435,
+        "cpu_seconds": 1.5312,
+        "peak_working_set_mb": 697.82,
+        "peak_private_mb": 2035.74,
+        "details": {
+          "rows": 581012,
+          "columns": 55,
+          "csv_mb": 75.17,
+          "frame_mb": 243.8
+        }
+      },
+      {
+        "name": "Training >20k",
+        "status": "passed",
+        "seconds": 0.0025,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.43,
+        "peak_private_mb": 1102.78,
+        "details": {
+          "clear_rejection": "Model Lab supports 8\u201320,000 rows and up to 200 input features. Use a smaller extract or research validation for a suitable design."
+        }
+      },
+      {
+        "name": "Visuals >250k",
+        "status": "passed",
+        "seconds": 0.0005,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.44,
+        "peak_private_mb": 1102.78,
+        "details": {
+          "clear_rejection": "Dataset visuals supports 1\u2013250,000 active rows."
+        }
+      },
+      {
+        "name": "Business >100k",
+        "status": "passed",
+        "seconds": 0.0005,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.44,
+        "peak_private_mb": 1102.78,
+        "details": {
+          "clear_rejection": "Business analysis supports up to 100,000 rows and 300 columns."
+        }
+      },
+      {
+        "name": "Clustering >10k",
+        "status": "passed",
+        "seconds": 0.0011,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.53,
+        "peak_private_mb": 1102.78,
+        "details": {
+          "clear_rejection": "Use at most 10,000 rows for this exploratory clustering release."
+        }
+      },
+      {
+        "name": "CSV file-size guard",
+        "status": "passed",
+        "seconds": 0.3394,
+        "cpu_seconds": 0.3438,
+        "peak_working_set_mb": 429.57,
+        "peak_private_mb": 1102.83,
+        "details": {
+          "file_bytes": 250000001,
+          "message": "This release supports dataset files up to 250 MB. Use a smaller extract.",
+          "content_not_parsed": true
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  }
+]

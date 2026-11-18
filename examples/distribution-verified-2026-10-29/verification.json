@@ -1,0 +1,88 @@
+{
+  "date": "2026-10-29",
+  "source_tests": {
+    "passed": 459,
+    "warnings": 14,
+    "seconds": 78.68
+  },
+  "fresh_offline_environment": {
+    "passed": true,
+    "locked_versions": 39,
+    "tests": 459,
+    "warnings": 14,
+    "seconds": 128.27,
+    "record": "offline-environment.json"
+  },
+  "build": {
+    "passed": true,
+    "command": "python -m PyInstaller --noconfirm --distpath dist/release-candidate-2026-10-29 --workpath build/release-candidate-2026-10-29 packaging/mlstudio.spec",
+    "seconds": 460.027,
+    "file_count": 4638,
+    "bytes": 780157949,
+    "root_launcher_replaced": false
+  },
+  "relocated_frozen_startup": {
+    "passed": true,
+    "first_cold_seconds": 42.39,
+    "warm_seconds": 5.7,
+    "python_removed_from_path": true,
+    "uses_only_bundled_module_paths": true,
+    "actual_animated_splash": true,
+    "repeat_launch_same_process": true
+  },
+  "frozen_prediction_checks": {
+    "passed": true,
+    "frozen": true,
+    "checks": [
+      "Real CSV import, simple train/test, holdout mistakes, ROC, baseline and held-out input explanation",
+      "Saved fitted model reopens with no dataset loaded",
+      "Prediction input preview, explicit renamed-column mapping, extra-column opt-in, probabilities and CSV export",
+      "One-record prediction without a CSV",
+      "Light/Dark/High contrast Home and prediction UI",
+      "No unexpected engine errors"
+    ]
+  },
+  "frozen_workflow_checks": {
+    "passed": true,
+    "frozen": true,
+    "checks": [
+      "Main Visuals navigation and consolidated questions",
+      "42 categorized draggable steps",
+      "Import node waits until a real CSV is loaded",
+      "Native mouse port drag creates arrows and updates connected steps",
+      "Missing values selection keeps gaps pending until the right-panel Impute button is clicked",
+      "Explicit Impute fills the preview while preserving the original source",
+      "Real training-only prepared output appears on result click",
+      "Native round-node drag updates arrow geometry without re-fitting; output export works",
+      "Data branch trains and Results node exposes actual metrics; model activation succeeds",
+      "Workflow, node settings and connections saved with the project",
+      "Charts and existing question editor live under Visuals; old links redirect"
+    ]
+  },
+  "failed_legacy_acceptance": {
+    "command": "MLStudio.exe --audit-fix-smoke <isolated output>",
+    "passed": false,
+    "last_verified_checks": 8,
+    "failure": "Legacy QA selector .library-node[data-kind=Dataset] no longer exists in the current canvas. JavaScript logs Cannot read properties of null (reading click), followed by timeout.",
+    "replacement_verified_checks": {
+      "student_prediction_runtime": 6,
+      "current_reactive_workflow_runtime": 11
+    },
+    "status": "Legacy acceptance script needs migration; this command is not counted as passing. No product defect is inferred from the selector timeout alone."
+  },
+  "archive": {
+    "archive": "D:\\STUDY\\8th sem\\project\\ML Studio\\dist\\release-candidate-2026-10-29\\MLStudio-0.4.0-candidate-win64.zip",
+    "bytes": 314012517,
+    "sha256": "d9b75abd2e2e414ff7860759e620a96875f0699d6459c4fafaa9c0ed652f79f4",
+    "zip_crc_verified": true,
+    "files": 4638
+  },
+  "remaining": [
+    "clean Windows machine without Python/source and physically disconnected network",
+    "actual installer/upgrade/uninstall acceptance",
+    "signing/update/rollback strategy",
+    "cancellation and crash recovery",
+    "measured customer-hardware resource/long-session acceptance"
+  ],
+  "status": "Verified local release candidate; not market-ready sign-off"
+}

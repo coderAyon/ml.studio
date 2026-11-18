@@ -80,6 +80,39 @@ def test_missing_segment_label_is_distinct_and_trend_preserves_calendar_gaps():
     p=r['trend']['positions'];assert p[1]-p[0]==2 and p[2]-p[1]==1
 
 
+def test_change_drivers_keep_missing_and_literal_segments_distinct_across_periods():
+    frame = pd.DataFrame({
+        'region': [None, '(missing)', 'Other', 'Other'],
+        'sales': [100, 110, 20, 25],
+        'date': ['2026-09-01', '2026-10-01', '2026-09-01', '2026-10-01'],
+    })
+    report = analyze_business(frame, {'measure': 'sales', 'aggregate': 'sum', 'dimension': 'region', 'date': 'date'})
+
+    assert report['segments']['missing_label'] == '_(missing)'
+    assert report['drivers']['table']['data'] == [
+        ['(missing)', 0, 110, 110],
+        ['_(missing)', 100, 0, -100],
+        ['Other', 20, 25, 5],
+    ]
+    assert report['drivers']['net_change'] == 15
+
+
+@pytest.mark.parametrize(('dtype', 'values', 'operator', 'threshold', 'positions'), [
+    ('int64', [9007199254740992, 9007199254740993], 'eq', '9007199254740993', [1]),
+    ('Int64', [9007199254740992, 9007199254740993, None], 'ne', 9007199254740993, [0]),
+    ('Int64', [9007199254740992, 9007199254740993, None], 'lt', '9007199254740992.5', [0]),
+    ('Int64', [9007199254740992, 9007199254740993, None], 'ge', '9007199254740992.5', [1]),
+    ('Int64', [-9007199254740993, -9007199254740992, None], 'le', '-9007199254740992.5', [0]),
+    ('Int64', [-9007199254740993, -9007199254740992, None], 'gt', '-9007199254740992.5', [1]),
+    ('uint64', [18446744073709551614, 18446744073709551615], 'eq', '18446744073709551615', [1]),
+    ('UInt64', [18446744073709551614, 18446744073709551615, None], 'lt', '18446744073709551616', [0, 1]),
+])
+def test_integer_filters_compare_exact_values(dtype, values, operator, threshold, positions):
+    frame = pd.DataFrame({'account': pd.Series(values, dtype=dtype)})
+    report = analyze_business(frame, {'filters': [{'column': 'account', 'op': operator, 'value': threshold}]})
+    assert report['_positions'] == positions
+
+
 def test_business_sum_does_not_wrap_fixed_width_unsigned_integers():
     f=pd.DataFrame({'amount':pd.Series([2**64-1,2**64-1],dtype='uint64')})
     r=analyze_business(f,{'aggregate':'sum','measure':'amount'})
@@ -117,3 +150,104 @@ def test_business_bridge_mode_exports_and_revision_safety(tmp_path,monkeypatch):
     tools.command('business_mode',{'enabled':False});assert not tools.state()['enabled']
     assert Path(c.source).read_bytes()==original
     c.close()
+
+
+@pytest.fixture
+def business_window(tmp_path):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from mlstudio.data import DatasetVersions
+    from mlstudio.desktop import ModernWindow
+    from mlstudio.ui_smoke import wait_for
+
+    app = QApplication.instance() or QApplication([])
+    window = ModernWindow(tmp_path / 'storage')
+    controller = window.controller
+    controller.settings = QSettings(str(tmp_path / 'prefs.ini'), QSettings.Format.IniFormat)
+    controller.settings.setValue('businessMode', True)
+    frame = pd.DataFrame({
+        'region': ['East'] * 100 + ['West'] * 101,
+        'account': [9007199254740992] * 100 + [9007199254740993] * 101,
+        'date': pd.date_range('2026-01-01', periods=201).strftime('%Y-%m-%d'),
+    })
+    source = tmp_path / 'business.csv'
+    frame.to_csv(source, index=False)
+    controller.source = str(source)
+    controller.dataset = DatasetVersions(frame)
+    controller.refresh_data()
+    window.show()
+    try:
+        wait_for(window, 'state?.dataset?.rows===201 && document.body.dataset.ready==="true"', timeout=10)
+        yield window
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_retained_report_shows_and_exports_only_applied_filters(business_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from mlstudio.ui_smoke import evaluate, wait_for
+
+    window = business_window
+    evaluate(window, '''
+        cmd('business_run',{config:{filters:[{column:'region',op:'eq',value:'East'}]}}); true
+    ''')
+    wait_for(window, 'state.business.result?.filtered_rows===100 && !state.busy')
+    evaluate(window, '''
+        navigate('business_setup');
+        document.querySelector('#biz-filter-column').value='region';
+        document.querySelector('#biz-filter-value').value='Nonexistent';
+        document.querySelector('[data-business-add-filter]').click();
+        navigate('business_report'); true
+    ''')
+    report_context = "document.querySelector('.business-context').textContent"
+    assert evaluate(window, f"{report_context}.includes('East') && !{report_context}.includes('Nonexistent')")
+    evaluate(window, '''
+        navigate('business_setup');
+        document.querySelector('[data-business-build]').click(); true
+    ''')
+    wait_for(window, "document.querySelector('.toast').textContent.includes('No records match') && !state.busy")
+    evaluate(window, "navigate('business_report'); true")
+    assert evaluate(window, f"{report_context}.includes('East') && !{report_context}.includes('Nonexistent')")
+    assert evaluate(window, f"{report_context}.includes('100 matching records')")
+
+    export = tmp_path / 'filtered.csv'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(export), ''))
+    evaluate(window, "document.querySelector('[data-business-export=data]').click(); true")
+    frame = pd.read_csv(export)
+    assert len(frame) == 100 and set(frame['region']) == {'East'}
+
+
+def test_trend_table_starts_with_latest_and_pages_to_earliest_period(business_window):
+    from mlstudio.ui_smoke import evaluate, wait_for
+
+    window = business_window
+    evaluate(window, "cmd('business_run',{config:{date:'date',grain:'day'}}); true")
+    wait_for(window, "state.business.result?.trend.current_period==='2026-07-20' && !state.busy")
+    evaluate(window, "navigate('business_trends'); true")
+
+    periods = "Array.from(document.querySelectorAll('.table-scroll tbody td:nth-child(2)'),cell=>cell.textContent)"
+    assert evaluate(window, f"{periods}[0]") == '2026-07-20'
+    seen = []
+    for _ in range(3):
+        seen.extend(json.loads(evaluate(window, f"JSON.stringify({periods})")))
+        evaluate(window, "document.querySelector('[data-business-trend-page=older]').click(); true")
+    assert seen[-1] == '2026-01-01'
+    assert len(seen) == len(set(seen)) == 201
+    evaluate(window, "document.querySelector('[data-business-trend-page=newer]').click(); true")
+    assert evaluate(window, f"{periods}.includes('2026-04-11')")
+
+
+def test_segment_drill_down_preserves_large_integer_label(business_window):
+    from mlstudio.ui_smoke import evaluate, wait_for
+
+    window = business_window
+    evaluate(window, "cmd('business_run',{config:{dimension:'account'}}); true")
+    wait_for(window, "state.business.result?.filtered_rows===201 && !state.busy")
+    evaluate(window, '''
+        navigate('business_segments');
+        Array.from(document.querySelectorAll('[data-business-segment]'))
+            .find(button=>button.textContent.includes('9007199254740993')).click(); true
+    ''')
+    wait_for(window, "state.business.result?.config.filters[0]?.value==='9007199254740993' && !state.busy")
+    assert window.bridge.business.result['filtered_rows'] == 101

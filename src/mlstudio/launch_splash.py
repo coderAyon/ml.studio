@@ -13,10 +13,22 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import QApplication, QWidget
 
 
+def chart_bar_height(final_height, index, elapsed, reduced_motion=False):
+    """Grow the chart once, then keep a soft wave running until readiness."""
+    if reduced_motion:
+        return max(1., float(final_height))
+    progress = min(1., max(0., (elapsed - (1.45 + index * .1)) / .72))
+    rise = 1. - (1. - progress) ** 3
+    wave_progress = min(1., max(0., (elapsed - 2.35) / .8))
+    breath = .56 + .44 * (1 + math.sin(elapsed * 3.1 - index * .78)) / 2
+    pulse = 1. - wave_progress * (1. - breath)
+    return max(1., final_height * rise * pulse)
+
+
 class LaunchSplash(QWidget):
     def __init__(self, reduced_motion=False):
         super().__init__()
-        self.setWindowTitle('ML Studio · Starting')
+        self.setWindowTitle('ML Studio')
         self.setWindowFlags(Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(660, 350)
@@ -29,7 +41,9 @@ class LaunchSplash(QWidget):
         self.reduced_motion = reduced_motion
         self.closing = None
         self.ready_received = None
-        self.minimum_visible_seconds = 5.0
+        # Keep the animated mark on screen long enough to read, then let actual
+        # workspace readiness control the close. Avoid a fixed launch delay.
+        self.minimum_visible_seconds = 2.2
         self.messages = queue.Queue()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -201,21 +215,26 @@ class LaunchSplash(QWidget):
         p.drawLine(QPointF(223, 282), QPointF(608, 282))
         p.setPen(Qt.PenStyle.NoPen)
         for index, final_height in enumerate([9, 15, 23, 30, 22, 14, 19, 27, 17, 11]):
-            if self.reduced_motion:
-                rise = 1.
-            else:
-                progress = min(1., max(0., (t - (1.45 + index * .1)) / .72))
-                rise = 1. - (1. - progress) ** 3
-            height = max(1., final_height * rise)
-            color = QColor('#8d70cf')
-            color.setAlphaF(.42 + .42 * rise)
+            height = chart_bar_height(final_height, index, t, self.reduced_motion)
+            color = QColor(['#9b83ef', '#8d72dc', '#7d61cb', '#7151c2'][index % 4])
+            color.setAlphaF(.76 if self.reduced_motion else .72 + .20 * min(1., height / final_height))
             p.setBrush(color)
             p.drawRoundedRect(QRectF(273+index*30, 281-height, 15, height), 2, 2)
+
+        # Keep slow first launches visibly alive and show the current startup phase.
+        text((223, 292, 350, 24), self.stage, 11, '#6e6485', QFont.Weight.Medium)
+        for index in range(3):
+            pulse = .42 if self.reduced_motion else .32 + .68 * (1 + math.sin(t*5-index*1.6)) / 2
+            dot = QColor('#8054d5')
+            dot.setAlphaF(pulse)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(dot)
+            p.drawEllipse(QRectF(596+index*8, 302, 4, 4))
 
         p.end()
 
 
-def main():
+def main(channel=None):
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(True)
     reduced = False
@@ -238,15 +257,29 @@ def main():
             }))
         QTimer.singleShot(3200, capture)
 
-    def read_commands():
-        try:
-            for line in sys.stdin:
-                splash.messages.put(line.strip())
-        finally:
-            # The pipe also closes when the owning IDE crashes or exits.
-            splash.messages.put('close')
-
-    threading.Thread(target=read_commands, daemon=True).start()
+    if channel:
+        from PySide6.QtNetwork import QLocalSocket
+        connection = QLocalSocket(app)
+        buffer = bytearray()
+        def receive():
+            buffer.extend(bytes(connection.readAll()))
+            while b'\n' in buffer:
+                line, _, rest = buffer.partition(b'\n')
+                buffer[:] = rest
+                splash.messages.put(line.decode('utf-8', errors='replace').strip())
+        connection.connected.connect(receive)
+        connection.readyRead.connect(receive)
+        connection.disconnected.connect(lambda: splash.messages.put('close'))
+        connection.connectToServer(channel)
+    else:
+        def read_commands():
+            try:
+                for line in sys.stdin:
+                    splash.messages.put(line.strip())
+            finally:
+                # Source-only animation checks also exercise pipe owner exit.
+                splash.messages.put('close')
+        threading.Thread(target=read_commands, daemon=True).start()
     splash.show()
     sys.exit(app.exec())
 

@@ -23,7 +23,7 @@ def export_pack(path,session,provenance):
     text=lambda value:json.dumps(value,indent=2,default=str,allow_nan=False).encode("utf-8")
     contents={"dataset.csv":dataset,"frame.json":typed,"manifest.json":text(manifest),"splits.json":text(session.manifest()),"results.json":text(session.snapshot()),"requirements.txt":"\n".join(f"{k}=={v}" for k,v in manifest["versions"].items()).encode(),"reproduce.py":b'from pathlib import Path\nfrom mlstudio.research_export import replay_pack\nif __name__ == "__main__":\n    replay_pack(Path(__file__).resolve().parent)\n',"README.txt":b'ML Studio Research Pack\nContains the active dataset, transformed values, positional split definitions and original-source provenance. Treat it as private data. No model pickle is included.\n\nInstall the exact requirements into a compatible Python environment, then run: python reproduce.py\nThe replay checks both dataset fingerprints and split definitions, reruns the recorded experiments and compares metrics with tolerance 1e-9. Runtime timing is not expected to match. Final-test errors are descriptive; model choices informed by them require new external data.\n\nSources are included; this is a generated Python project. Inspect scripts before executing research packs obtained from other people.\n'}
     sources=Path(getattr(sys,"_MEIPASS",Path(__file__).parent)) / "replay_sources" if getattr(sys,"frozen",False) else Path(__file__).parent
-    for name in ["__init__.py","training.py","training_prep.py","model_settings.py","evaluation.py","holdout.py","data.py","research.py","safety.py","error_analysis.py","research_export.py","project_data.py"]:
+    for name in ["__init__.py","training.py","training_prep.py","model_settings.py","evaluation.py","holdout.py","data.py","research.py","safety.py","error_analysis.py","research_export.py","project_data.py","jobs.py"]:
         contents["mlstudio/"+name]=(sources/name).read_bytes()
     from uuid import uuid4
     temporary=destination.with_name(destination.name+"."+uuid4().hex+".tmp")
@@ -59,7 +59,12 @@ def replay_pack(directory):
         lookup={(r["algorithm"],r["variant"]):r for r in observed[section][key]}
         for row in expected[section][key]:
             actual=lookup[(row["algorithm"],row["variant"])]
-            if not np.allclose(row["scores"],actual["scores"],rtol=1e-9,atol=1e-9):raise ValueError(f"Replayed {section} scores differ from the original.")
+            expected_scores=row["scores"];actual_scores=actual["scores"]
+            equal=len(expected_scores)==len(actual_scores) and all(
+                (left is None and right is None) or
+                (left is not None and right is not None and np.isclose(left,right,rtol=1e-9,atol=1e-9))
+                for left,right in zip(expected_scores,actual_scores))
+            if not equal:raise ValueError(f"Replayed {section} scores differ from the original.")
     if expected["final"]:
         for metric,value in expected["final"]["metrics"].items():
             actual=observed["final"]["metrics"][metric]

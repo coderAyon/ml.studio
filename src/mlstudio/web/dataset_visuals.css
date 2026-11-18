@@ -9,3 +9,8 @@
 .dv-chart-expanded .dv-result .dv-evidence-strip{flex-shrink:0}
 .dv-result{scroll-margin-top:76px}
 @media(max-width:850px){.dv-evidence-strip{gap:10px;padding:12px}.dv-result .dv-plot{margin:6px;padding:8px}.dv-observations{min-width:0}}
+
+/* Six compact chart choices, with readable rows when the workspace narrows. */
+.dv-chart-tabs{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(max-width:1250px){.dv-chart-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:850px){.dv-chart-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}

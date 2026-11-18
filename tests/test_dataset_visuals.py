@@ -96,3 +96,39 @@ def test_undefined_correlation_cells_are_not_rendered_as_zero():
     assert report['table']['data'][0][2] is None
     assert any(text.get_text() == '—' for text in figure.axes[0].texts)
     assert np.ma.getmaskarray(figure.axes[0].images[0].get_array())[0,1]
+
+
+def test_missingness_map_uses_bounded_sample_and_exact_full_dataset_counts():
+    frame = pd.DataFrame({
+        "category": ["A"] * 350,
+        "measurement": [1.0] * 350,
+    })
+    frame.loc[range(0, 350, 35), "category"] = None
+    frame.loc[[0, 17, 349], "measurement"] = np.nan
+    before = frame.copy(deep=True)
+
+    result, figure = build_chart(frame, {"kind": "missing", "columns": ["category", "measurement"]})
+
+    positions = np.linspace(0, len(frame) - 1, 300, dtype=np.int64)
+    expected = frame.iloc[positions][["category", "measurement"]].isna().to_numpy(dtype=np.uint8)
+    image = np.asarray(figure.axes[0].images[0].get_array())
+    assert result["kind"] == "missing"
+    assert result["missingness"] == {
+        "total_missing": 13,
+        "total_cells": 700,
+        "percent_missing": pytest.approx(13 / 700 * 100),
+        "sampled_rows": 300,
+        "sampled_first_row": 1,
+        "sampled_last_row": 350,
+    }
+    assert result["table"]["data"] == [["category", 10, pytest.approx(10 / 350 * 100), 340],
+                                       ["measurement", 3, pytest.approx(3 / 350 * 100), 347]]
+    np.testing.assert_array_equal(image, expected)
+    assert result["outliers"]["count"] == 0
+    pd.testing.assert_frame_equal(frame, before)
+
+
+def test_missingness_map_rejects_too_many_columns():
+    frame = pd.DataFrame({f"c{i}": [None, 1] for i in range(41)})
+    with pytest.raises(ValueError, match="1–40 columns"):
+        build_chart(frame, {"kind": "missing", "columns": list(frame.columns)})

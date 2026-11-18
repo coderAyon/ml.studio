@@ -1,0 +1,9 @@
+{
+  "dataset": "UCI Covertype",
+  "source_page": "https://archive.ics.uci.edu/dataset/31/covertype",
+  "download": "https://archive.ics.uci.edu/static/public/31/covertype.zip",
+  "archive_sha256": "89a975c2457cd48e824238ae43c5a3cb762e42c4b4078d9b44a4514055105f6d",
+  "csv_sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6",
+  "csv_bytes": 75170064,
+  "conversion": "Only decompression and explicit documented header addition; all source data rows unchanged."
+}

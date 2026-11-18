@@ -1,6 +1,10 @@
-# Release readiness — 29 October 2026
+# Release readiness — 30 October 2026
 
 ML Studio is a working offline tabular workbench with a separate descriptive Business analysis mode. This checkpoint strengthens correctness without replacing Python, Qt WebEngine, JavaScript, scikit-learn or SQLite. It is **not yet a public commercial release sign-off**. Complete Orange/Weka parity, universal model quality and zero defects are not acceptance criteria we can honestly certify.
+
+**30 October measured progress:** shared revision profiles/guidance, worker-side import metadata, background positional search/sort and a cheap training preflight now let all specified 581,012-row native UI actions complete without JS-response timeouts. In the final measured run, import takes22.84s with a686ms maximum event-loop gap; full-column search takes11.61s with a252ms gap; the over-budget training request rejects in0.99s with a21ms gap. Sampled main-process working set peaks at1,522MiB (renderer children excluded). These are observed host timings, not guarantees. The200ms responsiveness budget still fails on import/search; cancellation, long-session retained memory and clean-machine distribution remain launch gates. Training capacity remains20k rows. See [baseline and follow-up measurements](LARGE_DATA_ACCEPTANCE_2026_10_29.md).
+
+The same increment adds Target Shift Guard, discoverable preparation controls, real Business Change Drivers with period-labeled CSV/HTML evidence, stronger Light contrast and graph-scoped active-step animation. Functional checks and layout acceptance do not replace the remaining launch gates below. The root launcher runs current source; older bundled release candidates have not been rebuilt for these changes.
 
 ## Repairs in this checkpoint
 
@@ -34,10 +38,10 @@ Eight native checks include 48 page/theme/width layouts, real segment click/rese
 
 | Gate | Current status | Acceptance needed |
 |---|---|---|
-| Clean-machine distribution | Open | Build a self-contained package/installer; install, launch, save/reopen, train and predict on a Windows machine without Python or this checkout, while physically disconnected. Uninstall/update must preserve user projects. The root EXE currently launches local source and `.venv`. |
-| Reproducible build and supply chain | Partial | Verify a new lock-only environment, retain offline wheels and notices/licenses, automate Windows build/test checks, choose signing and update/rollback strategy. Existing-environment success is insufficient. |
+| Clean-machine distribution | Partial | A current self-contained candidate now builds and launches outside the checkout using only bundled modules and a sanitized PATH. This is a build-machine check, not a clean Windows VM or disconnected-network sign-off. Installer/upgrade/uninstall acceptance still needs to preserve user projects. The root EXE remains a separate source launcher. |
+| Reproducible build and supply chain | Partial | All 39 locked wheels are retained with hashes, and a new environment installs entirely with `--no-index`; dependency checks pass. Independent clean-machine validation, notices/licenses review, automated Windows build/test, signing and update/rollback remain. See `DISTRIBUTION_ACCEPTANCE.md`. |
 | Cancellation and crash recovery | Open | Cooperative cancellation across training/research/workflow/exports, cleanup under failure, recoverable autosave, bounded persistent job/node logs. |
-| Resource and scale acceptance | Partial | Representative wide/high-cardinality/missing/group/time datasets, measured peak RAM/runtime, long-session retention, allocation-failure recovery and explicit supported hardware budgets. |
+| Resource and scale acceptance | Fails large-data UI gate | Real 581k-row and synthetic 1m-row/501-column cases now have timings, sampled working-set/private memory and source-integrity evidence. Core operations pass within bounds; native import/search responsiveness fails repeatedly. Background profile/query work, retained-version memory, longer sessions and allocation-failure recovery remain open. |
 | UI/accessibility | Partial | Existing Light/Dark responsive/native tests pass; keyboard-only workflows, screen-reader names, high DPI/multiple displays and sustained responsiveness during expensive work still need acceptance. |
 | Study design and tuning | Partial | Training-fold preprocessing and research group/time protocols work; randomized, nested and group/time-aware tuning remain to implement and verify. |
 | Project portability | Partial | Original embedded data and reviewed cleaning/graphs/configuration persist; independent workflow file-source portability and external-file freshness need stronger coverage. |

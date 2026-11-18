@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import logging
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from . import __version__
+from .branding import app_icon
 from .analyzer import profile
 from .app import MainWindow, THEME
 from .data import Transformation
@@ -21,6 +23,14 @@ from .workflow import Graph, PORTS
 from .guidance import visual_summary, preprocessing_plan, explain_comparison
 from .training import REGRESSION
 from .research_controller import ResearchCoordinator
+from .jobs import JobCancelled
+from .code_lab import (MAX_CELL_CHARS, MAX_CELL_OUTPUT_BYTES, MAX_NOTEBOOK_OUTPUT_BYTES,
+                       NotebookKernel, bounded_outputs, decode_ipynb, new_cell,
+                       install_python_package, output_bytes, validate_cells,
+                       validate_package_name, write_ipynb)
+from .code_project import (create_project_workspace, export_project_bundle,
+                           open_local_project_notebook, open_project_bundle,
+                           project_artifacts, save_local_project_notebook)
 
 ASSETS = Path(__file__).parent / "web"
 
@@ -63,6 +73,9 @@ class StudioBridge(QObject):
         self._chart_key = None
         self.preview = None
         self.table_options = {}
+        self._table_key = self._table_pending = None
+        self._table_cancelled_key = None
+        self._table_value = None
         self.clustering_result = None
         self.clustering_key = None
         self._cache_key = None
@@ -86,6 +99,11 @@ class StudioBridge(QObject):
         self.training_comparison = None
         self.preparation_context = None
         self.dataset_visual_result = self.dataset_visual_figure = self.dataset_visual_key = None
+        self.code_cells = [new_cell()]
+        self.code_kernel = NotebookKernel()
+        self.code_installation = None
+        self.code_project = None
+        self.code_projects_root = controller.directory / "code-lab-projects"
         controller.error_handler = lambda message:self.announce(message,"error")
         controller.statusBar().messageChanged.connect(self.on_status)
         self.research=ResearchCoordinator(self)
@@ -99,6 +117,12 @@ class StudioBridge(QObject):
         self.business=BusinessWorkspace(self)
 
     def on_status(self, message):
+        if message == 'Operation cancelled' and self._table_pending is not None:
+            self._table_cancelled_key = self._table_pending
+            self._table_pending = None
+        if message == 'Operation cancelled' and self.code_installation and self.code_installation.get("status") == "installing":
+            self.code_installation = {"status": "cancelled", "package": self.code_installation.get("package"),
+                                      "output": "Installation was cancelled. Pip may have installed some files before stopping; check the environment before retrying."}
         self.last_status = message
         self.events.append(message)
         self.events = self.events[-15:]
@@ -112,16 +136,11 @@ class StudioBridge(QObject):
         if key != self._cache_key:
             self.row_detail = None
             self.comparison_start = None
-            frame = controller.dataset.current
-            summary = profile(frame)
-            from .preprocessing import iqr_evidence
-            import numpy as np
-            self._outlier_masks={}
-            for field in summary['fields']:
-                if field.get('outliers',{}).get('outlier_count') is not None:
-                    self._outlier_masks[field['name']]=iqr_evidence(frame,field['name'])[0]
-            combined=np.zeros(len(frame),dtype=bool)
-            for mask in self._outlier_masks.values():combined|=mask
+            frame = controller.dataset.current_view
+            summary = controller.dataset.describe()
+            self._outlier_masks=controller.dataset.outlier_masks()
+            outlier_rows,outlier_cells=controller.dataset.outlier_counts()
+            missing_cells=summary['total_cells']-sum(field['present'] for field in summary['fields'])
             numeric = frame.select_dtypes(include="number")
             distribution = None
             populated = [c for c in numeric if numeric[c].notna().any()]
@@ -133,11 +152,11 @@ class StudioBridge(QObject):
             self._cache = {
                 **summary, "name": Path(controller.source).name, "source": str(controller.source),
                 'instance_key':str(id(controller.dataset)),
-                'outlier_rows':int(combined.sum()),'outlier_cells':sum(int(m.sum()) for m in self._outlier_masks.values()),
+                'outlier_rows':outlier_rows,'outlier_cells':outlier_cells,
                 "version": controller.dataset.index, "revision_id": controller.dataset.revision_id,
                 "preview": json.loads(frame.head(100).to_json(orient="split", date_format="iso")),
-                "missing_cells": int(frame.isna().sum().sum()),
-                "duplicates": int(frame.duplicated().sum()),
+                "missing_cells": int(missing_cells),
+                "duplicates": summary['duplicate_rows'],
                 "distribution": distribution,
                 "transformations": controller.dataset.log[:controller.dataset.index],
                 "can_undo": controller.dataset.index > 0,
@@ -147,32 +166,37 @@ class StudioBridge(QObject):
             self._cache_key = key
             if self._chart_key != key:self.chart = ""
         result = dict(self._cache)
-        positions=list(range(min(100,len(controller.dataset.current))))
+        positions=list(range(min(100,controller.dataset.row_count)))
         if self.table_options:
-            frame = controller.dataset.current.copy()
-            position_key=object();frame[position_key]=range(len(frame))
-            if self.table_options.get('outliers_only'):
-                import numpy as np
-                column=self.table_options.get('outlier_column')
-                masks=self._outlier_masks
-                mask=masks[column] if column in masks else np.logical_or.reduce(list(masks.values())) if masks else np.zeros(len(frame),dtype=bool)
-                frame=frame.iloc[np.flatnonzero(mask)]
-            search = str(self.table_options.get("search", ""))
-            if search:
-                mask = pd.Series(False, index=frame.index)
-                for column in frame:
-                    if column is position_key:continue
-                    mask |= frame[column].astype("string").str.contains(search, case=False, regex=False, na=False)
-                frame = frame.loc[mask]
-            column = self.table_options.get("sort")
-            if column in frame:
-                frame = frame.sort_values(column, ascending=not self.table_options.get("descending", False), kind="stable", key=lambda s: s.astype(str) if s.dtype == "object" else s)
-            total = len(frame)
-            page = min(max(0, int(self.table_options.get("page", 0))), max(0,(total-1)//100))
-            page_frame=frame.iloc[page*100:(page+1)*100].copy()
-            positions=page_frame.pop(position_key).tolist()
-            result["preview"] = json.loads(page_frame.to_json(orient="split", date_format="iso"))
-            result["table_page"], result["filtered_rows"] = page, total
+            from .table_query import table_page
+            query_key=(key,json.dumps(self.table_options,sort_keys=True))
+            if query_key!=self._table_key:
+                if controller.dataset.row_count<=20000:
+                    self._table_value=table_page(controller.dataset.current,self.table_options,self._outlier_masks)
+                    self._table_key=query_key
+                elif not controller.busy and self._table_pending!=query_key and self._table_cancelled_key!=query_key:
+                    frame=controller.dataset.current_view;options=dict(self.table_options);masks=self._outlier_masks
+                    self._table_pending=query_key
+                    def work():
+                        try:return table_page(frame,options,masks)
+                        except JobCancelled:raise
+                        except Exception as exc:return {'error':str(exc)}
+                    def complete(value):
+                        self._table_pending=None
+                        active=(controller.dataset.revision_id if controller.dataset else None,json.dumps(self.table_options,sort_keys=True))
+                        if active==query_key:
+                            self._table_key,self._table_value=query_key,value
+                            if 'error' in value:self.announce(value['error'],'error')
+                        self.publish()
+                    controller.background(work,complete,'Searching and sorting the full dataset…')
+            if query_key==self._table_key and self._table_value and 'error' not in self._table_value:
+                result.update({k:v for k,v in self._table_value.items() if k!='positions'})
+                positions=self._table_value['positions']
+            else:
+                result['preview']={'columns':result['preview']['columns'],'index':[],'data':[]}
+                result['table_cancelled']=self._table_cancelled_key==query_key
+                result['table_loading']=query_key!=self._table_key and not result['table_cancelled']
+                positions=[]
         result['preview']['positions']=[int(i)+1 for i in positions]
         result['outlier_filter']=bool(self.table_options.get('outliers_only'))
         result['outlier_column']=self.table_options.get('outlier_column','')
@@ -182,8 +206,14 @@ class StudioBridge(QObject):
     def snapshot(self):
         controller = self.controller
         request_key = controller.dataset.revision_id if controller.dataset else None
-        context=(request_key,controller.target.currentText(),controller.algorithm.currentText())
+        target = controller.target.currentText()
+        algorithm = controller.algorithm.currentText()
+        task = 'regression' if algorithm in REGRESSION else 'classification'
+        context=(request_key,target,algorithm)
         if self.preparation_context!=context:
+            previous = self.preparation_context
+            if previous is not None and (previous[1] != target or (previous[2] in REGRESSION) != (task == 'regression')):
+                self.preprocess_detail = self.preprocess_preview = None
             self.training_preview=self.training_comparison=None
             self.preparation_context=context
         if self.dataset_visual_key != request_key:
@@ -206,15 +236,15 @@ class StudioBridge(QObject):
             self.clustering_result = None
         records = [{"created": t, "algorithm": a, "result": json.loads(r)} for t, a, r in controller.store.history()]
         dataset = self.dataset_state()
-        target = controller.target.currentText()
-        task = "regression" if controller.algorithm.currentText() in REGRESSION else "classification"
         key = (self._cache_key, target, task)
         if dataset and key != self._guidance_key:
-            self._guidance = preprocessing_plan(controller.dataset.current, target, task)
+            self._guidance = controller.dataset.guidance(target, task)
             self._guidance_key = key
         comparison = records[:max(0,len(records)-self.comparison_start)] if self.comparison_start is not None else []
         return {
             "version": __version__, "busy": controller.busy, "status": self.last_status,
+            "cancelling": controller.cancelling,
+            "recovery_available": (controller.directory / 'workspace-recovery.mlstudio.json').is_file(),
             "dataset": dataset, "issues": [asdict(issue) for issue in controller.issues],
             "experiments": records[:100], "experiment_count": len(records),
             "model": {"metrics": controller.result.metrics, "metadata": controller.result.metadata} if controller.result else None,
@@ -241,6 +271,13 @@ class StudioBridge(QObject):
             "flow":self.flow.state(),
             **self.comparison_tools.state(),
             "business":self.business.state(),
+            "code_lab": {"cells": self.code_cells, "kernel_running": self.code_kernel.running,
+                         "can_install_packages": not getattr(sys, "frozen", False),
+                         "installation": self.code_installation,
+                         "can_create_project": controller.dataset is not None,
+                         "project": ({**{key: value for key, value in self.code_project.items() if key != "cells"},
+                                      "artifacts": project_artifacts(self.code_project)}
+                                     if self.code_project else None)},
             "preferences": {"theme": controller.settings.value("referenceTheme", "pastel"), "reduce_motion": controller.settings.value("referenceReduceMotion",False,type=bool), "autosave": controller.settings.value("referenceAutosave", False, type=bool), "research_rows":controller.settings.value("researchRowBudget",20000,type=int), "next_storage":controller.settings.value("storageRoot", "")},
         }
 
@@ -278,6 +315,276 @@ class StudioBridge(QObject):
             raise ValueError('Choose supported CSV import settings.')
         return options
 
+    def _sync_code_cells(self, incoming):
+        """Accept cell source/order only; browser payloads cannot inject saved outputs."""
+        checked = self._validate_code_sources(incoming)
+        old = {cell["id"]: cell for cell in self.code_cells}
+        self.code_cells = []
+        for cell in checked:
+            previous = old.get(cell["id"], {})
+            unchanged = previous.get("type") == cell["type"] and previous.get("source") == cell["source"]
+            self.code_cells.append({**cell,
+                                    "outputs": previous.get("outputs", []) if unchanged else [],
+                                    "execution_count": previous.get("execution_count") if unchanged else None})
+        return self.code_cells
+
+    def _validate_code_sources(self, incoming):
+        if not isinstance(incoming, list):
+            raise ValueError("Notebook cells are missing or invalid.")
+        if any(not isinstance(item, dict) for item in incoming):
+            raise ValueError("Each notebook cell must be an object.")
+        source_only = [{key: item.get(key) for key in ("id", "type", "source")}
+                       for item in incoming]
+        return validate_cells(source_only)
+
+    def _set_code_result(self, cell, result):
+        cell["outputs"] = result["outputs"]
+        cell["execution_count"] = result["execution_count"]
+
+    def _code_complete(self, results):
+        cells = {cell["id"]: cell for cell in self.code_cells}
+        failures = 0
+        result_ids = {cell_id for cell_id, _, _ in results}
+        total = sum(output_bytes(cell.get("outputs", [])) for cell_id, cell in cells.items() if cell_id not in result_ids)
+        for cell_id, source, result in results:
+            if cell_id in cells:
+                cells[cell_id]["source"] = source
+                available = max(128, MAX_NOTEBOOK_OUTPUT_BYTES - 64 * 1024 - total)
+                result["outputs"] = bounded_outputs(result.get("outputs", []), min(MAX_CELL_OUTPUT_BYTES, available))
+                self._set_code_result(cells[cell_id], result)
+                total += output_bytes(result["outputs"])
+                failures += not result.get("ok", False)
+        self.last_status = f"Notebook run complete · {len(results)} code cell(s) · {failures} error(s)"
+        if failures:
+            self.announce(f"Notebook finished with {failures} cell error(s). Read the traceback below the cell.", "error")
+        else:
+            self.announce(f"Ran {len(results)} Python cell(s). Variables remain available in this kernel.")
+        self._save_local_code_project()
+        self.publish()
+
+    def _save_local_code_project(self):
+        if not self.code_project:
+            return
+        try:
+            save_local_project_notebook(self.code_project, self.code_cells)
+        except Exception:
+            logging.exception("Could not autosave the local Code Lab project notebook")
+            self.announce("Notebook cells ran, but the local project notebook could not be saved. Use Save project ZIP and review the path.", "error")
+
+    def code_command(self, action, data):
+        if action == "code_project_create":
+            if self.controller.dataset is None:
+                raise ValueError("Import a dataset before creating a complete Code Lab project.")
+            frame = self.controller.dataset.current_view
+            name = data.get("name")
+            task = data.get("task")
+            target = data.get("target")
+            if task == "clustering":
+                target = None
+            revision = self.controller.dataset.revision_id
+
+            def create():
+                return create_project_workspace(self.code_projects_root, frame, name, task, target,
+                                                Path(self.controller.source).name if self.controller.source else "dataset.csv")
+
+            def created(project):
+                if not self.controller.dataset or self.controller.dataset.revision_id != revision:
+                    raise ValueError("The active dataset changed while the Code Lab project was being created. Try again.")
+                self.code_kernel.set_working_directory(project["directory"])
+                self.code_cells = project.pop("cells")
+                self.code_project = project
+                self.announce(f"Created {project['name']} with a private dataset snapshot. Review the notebook cells, then choose Run.")
+                self.publish()
+
+            self.controller.background(create, created, "Creating a guided ML project and copying the active dataset…")
+            return
+        if action == "code_project_open":
+            path, _ = QFileDialog.getOpenFileName(self.parent(), "Open ML Studio Code Lab project", "",
+                                                  "ML Studio project bundle (*.mlproject.zip)")
+            if not path:
+                return
+
+            def opened(project):
+                self.code_kernel.set_working_directory(project["directory"])
+                self.code_cells = project.pop("cells")
+                self.code_project = project
+                self.announce(f"Opened {project['name']}. Dataset and notebook are local; no cell was run.")
+                self.publish()
+
+            self.controller.background(lambda: open_project_bundle(path, self.code_projects_root), opened,
+                                       "Checking and opening the local project bundle…")
+            return
+        if action == "code_project_export":
+            if not self.code_project:
+                raise ValueError("Create or open a guided Code Lab project before saving a project bundle.")
+            if "cells" in data:
+                self._sync_code_cells(data["cells"])
+            suggested = self.code_project["name"] + ".mlproject.zip"
+            path, _ = QFileDialog.getSaveFileName(self.parent(), "Save complete Code Lab project", suggested,
+                                                  "ML Studio project bundle (*.mlproject.zip)")
+            if not path:
+                return
+            destination = Path(path)
+            if not destination.name.lower().endswith(".mlproject.zip"):
+                destination = destination.with_suffix(".mlproject.zip")
+            self.controller.protect_output(str(destination))
+            self.controller.background(lambda: export_project_bundle(destination, self.code_project, self.code_cells),
+                                       lambda saved: self.announce(f"Saved project bundle: {saved.name}. It includes the notebook, active dataset snapshot, and pinned runtime versions."),
+                                       "Packaging the notebook, dataset snapshot, and project notes…")
+            return
+        if action == "code_add_cell":
+            if len(self.code_cells) >= 100:
+                raise ValueError("A notebook can contain at most 100 cells.")
+            cell_type = data.get("type", "code")
+            self.code_cells.append(new_cell(cell_type))
+            self.announce("Added a Python cell." if cell_type == "code" else "Added a note cell.")
+            return
+        if action == "code_delete_cell":
+            cell_id = data.get("id")
+            if not isinstance(cell_id, str) or not any(cell["id"] == cell_id for cell in self.code_cells):
+                raise ValueError("Choose a notebook cell to remove.")
+            if len(self.code_cells) == 1:
+                raise ValueError("Keep at least one notebook cell.")
+            self.code_cells = [cell for cell in self.code_cells if cell["id"] != cell_id]
+            self.announce("Removed the notebook cell.")
+            return
+        if action == "code_move_cell":
+            cell_id, direction = data.get("id"), data.get("direction")
+            if direction not in {"up", "down"}:
+                raise ValueError("Choose whether to move the cell up or down.")
+            index = next((i for i, cell in enumerate(self.code_cells) if cell["id"] == cell_id), None)
+            destination = index + (-1 if direction == "up" else 1) if index is not None else -1
+            if index is None or not 0 <= destination < len(self.code_cells):
+                return
+            self.code_cells[index], self.code_cells[destination] = self.code_cells[destination], self.code_cells[index]
+            return
+        if action == "code_clear_outputs":
+            for cell in self.code_cells:
+                cell["outputs"], cell["execution_count"] = [], None
+            self.announce("Notebook outputs cleared. Kernel variables are unchanged.")
+            return
+        if action == "code_restart_kernel":
+            self.code_kernel.restart()
+            for cell in self.code_cells:
+                cell["outputs"], cell["execution_count"] = [], None
+            if self.code_installation and self.code_installation.get("status") == "installed":
+                self.code_installation["needs_restart"] = False
+            self.announce("Kernel restarted. Variables were cleared and outputs were reset.")
+            return
+        if action == "code_install_package":
+            if getattr(sys, "frozen", False):
+                raise ValueError("This packaged application cannot install Python packages. The package must be added to the pinned dependencies and release build.")
+            package = validate_package_name(data.get("package"))
+            self.code_installation = {"status": "installing", "package": package, "output": ""}
+
+            def installed(result):
+                if result.get("ok"):
+                    self.code_installation = {**result, "status": "installed",
+                                              "needs_restart": self.code_kernel.running}
+                    detail = (f"{package} installed in the ML Studio Python environment. Restart the Code Lab kernel to load it."
+                              if self.code_kernel.running else f"{package} installed in the ML Studio Python environment.")
+                    self.announce(detail)
+                else:
+                    self.code_installation = {**result, "status": "failed"}
+                    self.announce(f"Could not install {package}. Review the package output and try again.", "error")
+                self.publish()
+
+            def run_install():
+                try:
+                    return install_python_package(package)
+                except JobCancelled:
+                    raise
+                except Exception as exc:
+                    return {"ok": False, "package": package,
+                            "output": f"{type(exc).__name__}: {exc}"}
+
+            self.controller.background(run_install, installed,
+                                       f"Installing {package} into ML Studio…")
+            return
+        if action == "code_run_cell":
+            cell_id, source = data.get("id"), data.get("source")
+            cell = next((item for item in self.code_cells if item["id"] == cell_id), None)
+            if cell is None:
+                raise ValueError("Choose a notebook cell to run.")
+            if not isinstance(source, str):
+                raise ValueError("Python cell source must be text.")
+            if len(source) > MAX_CELL_CHARS:
+                raise ValueError("A cell must contain at most 100,000 characters.")
+            if cell["type"] != "code":
+                raise ValueError("Only Python code cells can be run.")
+            self.controller.background(lambda: [(cell_id, source, self.code_kernel.execute(source))],
+                                       self._code_complete, "Running Python cell locally…")
+            return
+        if action == "code_run_all":
+            pending_cells = self._validate_code_sources(data.get("cells"))
+            if {cell["id"] for cell in pending_cells} != {cell["id"] for cell in self.code_cells}:
+                raise ValueError("The notebook changed while it was being edited. Refresh the notebook and try again.")
+            work_cells = [(cell["id"], cell["source"]) for cell in pending_cells if cell["type"] == "code"]
+            if not work_cells:
+                raise ValueError("Add a Python code cell before running the notebook.")
+            sources = [(cell["id"], cell["source"]) for cell in pending_cells]
+            def run_all():
+                results = []
+                used = 0
+                for cell_id, source in work_cells:
+                    result = self.code_kernel.execute(source)
+                    available = max(128, MAX_NOTEBOOK_OUTPUT_BYTES - 64 * 1024 - used)
+                    result["outputs"] = bounded_outputs(result.get("outputs", []), min(MAX_CELL_OUTPUT_BYTES, available))
+                    used += output_bytes(result["outputs"])
+                    results.append((cell_id, source, result))
+                return {"results": results, "sources": sources}
+            def complete(outcome):
+                result_sources = dict(outcome["sources"])
+                for cell in self.code_cells:
+                    if cell["id"] in result_sources:
+                        cell["source"] = result_sources[cell["id"]]
+                self._code_complete(outcome["results"])
+            self.controller.background(run_all, complete,
+                                       f"Running {len(work_cells)} Python notebook cell(s)…")
+            return
+        if action == "code_import":
+            path, _ = QFileDialog.getOpenFileName(self.parent(), "Open Jupyter notebook", "", "Jupyter notebook (*.ipynb)")
+            if not path:
+                return
+            source_path = Path(path)
+            def read_notebook():
+                if not source_path.is_file() or source_path.stat().st_size > 8 * 1024 * 1024:
+                    raise ValueError("Notebook file must exist and be smaller than 8 MB.")
+                cells = decode_ipynb(source_path.read_bytes())
+                project = open_local_project_notebook(source_path, cells)
+                return cells, project
+
+            def loaded_notebook(result):
+                cells, project = result
+                self.code_kernel.restart()
+                self.code_kernel.set_working_directory(project["directory"] if project else source_path.parent)
+                self.code_cells = cells
+                self.code_project = project
+                if project:
+                    self.announce(f"Opened local project {project['name']}. Dataset and results are available; notebook cells were not run.")
+                else:
+                    self.announce(f"Imported {source_path.name}. Existing outputs were ignored; code was not run.")
+
+            self.controller.background(read_notebook, loaded_notebook, "Opening notebook and checking for its local project data…")
+            return
+        if action == "code_export":
+            if "cells" in data:
+                self._sync_code_cells(data["cells"])
+            path, _ = QFileDialog.getSaveFileName(self.parent(), "Save Jupyter notebook", "mlstudio-notebook.ipynb", "Jupyter notebook (*.ipynb)")
+            if not path:
+                return
+            destination = Path(path)
+            if destination.suffix.lower() != ".ipynb":
+                destination = destination.with_suffix(".ipynb")
+            write_ipynb(destination, self.code_cells)
+            self._save_local_code_project()
+            self.announce(f"Saved notebook: {destination.name}")
+            return
+        raise ValueError("That Code Lab action is not available.")
+
+    def close(self):
+        self.code_kernel.close()
+
     def remove_dataset(self):
         controller = self.controller
         if controller.dataset is None:
@@ -306,6 +613,7 @@ class StudioBridge(QObject):
         controller.overview.setText("No dataset imported. Import a CSV to get started.")
         self.chart, self.preview = "", None
         self._chart_key = self._cache_key = self._cache = None
+        self._table_key = self._table_pending = self._table_cancelled_key = None
         self._guidance_key = self._guidance = None
         self.clustering_result = self.clustering_key = self.comparison_start = None
         self.visual_choices, self.table_options = {}, {}
@@ -325,9 +633,24 @@ class StudioBridge(QObject):
             if action == "ready":
                 self.publish()
                 return
+            if action == "cancel_job":
+                controller.cancel_background()
+                self.publish()
+                return
+            if action == "table_retry":
+                self._table_cancelled_key=None
+                self._table_key=None
+                self.publish()
+                return
             appearance_only=action=="preferences" and bool(data) and set(data)<={"theme","reduce_motion"}
             if controller.busy and not appearance_only:
                 raise ValueError("An operation is running. Wait for it to finish.")
+            if action.startswith("code_"):
+                self.code_command(action, data)
+                if action not in {"code_project_create", "code_project_open", "code_project_export", "code_import"}:
+                    self._save_local_code_project()
+                self.publish()
+                return
             if action.startswith("research_"):
                 self.research.command(action,data)
                 self.publish()
@@ -344,6 +667,8 @@ class StudioBridge(QObject):
                 from .training import ALGORITHMS, compare
                 from .training_prep import assert_evaluation_ready,validate_preparation
                 import copy
+                if controller.dataset is not None and controller.dataset.row_count > 20000:
+                    raise ValueError('Training supports up to 20,000 rows. Choose a reviewed smaller dataset before training; the active data has not changed.')
                 frame=controller.require_data()
                 target=data.get('target');task=data.get('task')
                 if target not in frame or task not in {'classification','regression'}:
@@ -427,11 +752,23 @@ class StudioBridge(QObject):
                 self.training_preview=None
                 from .preprocessing import preview_change
                 frame=controller.require_data();self.snapshot()
-                self.preprocess_preview=preview_change(frame,data.get('operation'),data.get('column',''),str(data.get('value','')))
+                self.preprocess_preview=preview_change(frame,data.get('operation'),data.get('column',''),str(data.get('value','')),target=controller.target.currentText(),task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification')
+            elif action == 'cleaning_receipt_export':
+                self.snapshot()
+                p=self.preprocess_preview
+                if not p or not p.get('receipt') or self.preprocess_key!=controller.dataset.revision_id:
+                    raise ValueError('Preview a change on the current dataset before exporting its receipt.')
+                path,_=QFileDialog.getSaveFileName(self.parent(),'Save cleaning receipt','mlstudio-cleaning-receipt.json','JSON (*.json)')
+                if path:
+                    controller.protect_output(path)
+                    payload={k:p[k] for k in ['receipt','summary','operation','type_changes']}
+                    Path(path).write_text(json.dumps(payload,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf-8')
+                    self.announce('Cleaning receipt exported. The proposed change has not been applied.')
             elif action == "preprocess_cancel":
                 self.preprocess_preview=None
             elif action == "preprocess_apply":
                 frame=controller.require_data()
+                self.snapshot()
                 key=controller.dataset.revision_id
                 if self.preprocess_key!=key or not self.preprocess_preview:
                     raise ValueError("Preview the change on the current dataset first.")
@@ -525,10 +862,19 @@ class StudioBridge(QObject):
                     controller.settings.setValue("storageRoot", location)
                     self.announce("New local storage location saved for next launch. Existing files remain in their current folder.")
             elif action == "autosave":
-                path = getattr(controller, "active_project_path", None)
-                if path and controller.dataset is not None:
-                    controller.save_project(path)
-                    self.announce("Project autosaved.")
+                if controller.dataset is not None:
+                    path = controller.directory / 'workspace-recovery.mlstudio.json'
+                    controller.save_project(path, recovery=True)
+            elif action == "restore_recovery":
+                path = controller.directory / 'workspace-recovery.mlstudio.json'
+                if not path.is_file():
+                    raise ValueError("There is no local recovery copy.")
+                if controller.dataset is not None:
+                    choice = QMessageBox.question(self.parent(), 'Restore recovery copy',
+                        'Restore the recovery copy in this workspace? Save any current changes first.')
+                    if choice != QMessageBox.StandardButton.Yes:
+                        return
+                controller.load_project(path, recovered=True)
             elif action == "health_export":
                 import html
                 from PySide6.QtGui import QTextDocument, QPdfWriter
@@ -856,7 +1202,8 @@ class StudioBridge(QObject):
 class ModernWindow(QMainWindow):
     def __init__(self, directory=None):
         super().__init__()
-        self.setWindowTitle("ML Studio · Your offline ML workspace")
+        self.setWindowTitle("ML Studio")
+        self.setWindowIcon(app_icon())
         self.resize(1460, 940)
         self.setMinimumSize(800, 600)
         self.controller = MainWindow(directory)
@@ -902,5 +1249,6 @@ class ModernWindow(QMainWindow):
             event.ignore()
             return
         self.controller.settings.setValue("modernGeometry", self.saveGeometry())
+        self.bridge.close()
         self.controller.close()
         event.accept()

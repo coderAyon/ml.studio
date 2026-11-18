@@ -6,7 +6,7 @@
 
 The applied preview shows missing input counts before/after and prioritizes missing rows. Numeric inputs use the selected method; categories use the saved category-filling plan. Outcome and excluded columns remain unchanged and their remaining gaps are reported separately. Export output CSV from this step writes the full filled preview. The original CSV and the branch's raw training data remain intact; model fitting learns its own fill values on training records. The Impute preview performs filling alone, so scaling or feature selection from another step does not obscure the result.
 
-Verification: 60 workflow/value-preview/expanded-tool tests passed, including explicit apply, input/method invalidation, five filling methods and preservation of raw data. Embedded acceptance clicks the actual Impute button, checks pending/applied counts and exports the filled preview. Screenshots: `examples/reactive-flow-verified/missing-values-pending.png` and `missing-values-applied.png`.
+Verification: 60 workflow/value-preview/expanded-tool tests passed, including explicit apply, input/method invalidation, five filling methods and preservation of raw data. Embedded acceptance clicks the actual Impute button, checks pending/applied counts and exports the filled preview. The historical record remains in `examples/reactive-flow-verified/result.json`; generated screenshots were removed during source housekeeping and can be regenerated with the acceptance script.
 
 ## Navigation
 
@@ -64,7 +64,7 @@ The reactive engine supports up to 60 steps, 120 connections, 20,000 input rows 
 
 ## Verification
 
-- **167 automated tests passed**, including branch caching/invalidation, positional changes without refit, actual prepared values, outcome-free preparation preview, independent-branch errors, cycle/type validation, all five chart steps, preservation of the input frame, and node-parameter/incomplete-project reopening. Full output: `examples/reactive-flow-release-pytest.log`.
+- **167 automated tests passed** at this historical checkpoint, including branch caching/invalidation, positional changes without refit, actual prepared values, outcome-free preparation preview, independent-branch errors, cycle/type validation, all five chart steps, preservation of the input frame, and node-parameter/incomplete-project reopening. The regenerable console log is no longer retained.
 - Native embedded UI: `python -m mlstudio.flow_smoke`. Evidence: `examples/reactive-flow-verified/result.json`. It exercises a real CSV picker, library drop protocol, native mouse port-to-port connections, auto-run, native node repositioning, prepared output/export, model activation, project serialization and consolidated Visuals navigation. The library drop is an HTML5 DataTransfer event; port linking and node movement use native mouse events.
 - Existing offline question-to-result/exports acceptance still passes inside the consolidated Visuals question tab: `examples/visual-requests-verified/result.json`.
 - Rebuilt portable executable also passes all nine reactive-canvas acceptance checks with `frozen: true`, launched from Windows TEMP with PYTHONPATH/PYTHONHOME removed: `examples/reactive-flow-portable-verified/result.json`. Process exit code 0. This includes prepared output before an outcome is selected, followed by a configured training/results branch. Bundled source was checked for the current outcome-free preview implementation.

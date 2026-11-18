@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "frozen": false,
+  "runtime": "D:\\STUDY\\8th sem\\project\\ML Studio\\MLStudio.exe",
+  "startup_seconds": 6.75,
+  "splash_frames": 179,
+  "splash_closed_before_reveal": true,
+  "second_launch_activated_same_process": true,
+  "python_removed_from_path": true,
+  "bundled_module_paths": null,
+  "scope": "Build-machine relocated runtime with sanitized PATH; not clean-machine or physical-disconnection acceptance."
+}

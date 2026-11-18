@@ -18,11 +18,16 @@ class FlowCoordinator(QObject):
         super().__init__(bridge);self.bridge=bridge;self.engine=FlowEngine();self.public={'nodes':{},'ready':0,'errors':0,'computed':0,'cached':0}
         self.last_signature=None;self.auto=True;self.progress.connect(self.on_progress)
         self.source_cache={}
+        self.active_node=self.running_signature=None
 
     def signature(self):
         c=self.bridge.controller;g=c.canvas.snapshot()
         nodes={k:{'type':n['type'],'params':n.get('params',{})} for k,n in g.nodes.items()}
         data=[c.dataset.revision_id if c.dataset else None,nodes,g.edges,c.target.currentText(),c.algorithm.currentText(),self.bridge.training_preparation()]
+        for key,frame in sorted(getattr(c,'workflow_sources',{}).items()):
+            if isinstance(frame,pd.DataFrame):
+                data.append([key,list(frame.columns),[str(dtype) for dtype in frame.dtypes],
+                    hashlib.sha256(pd.util.hash_pandas_object(frame,index=True).values.tobytes()).hexdigest()])
         for node in g.nodes.values():
             p=node.get('params',{})
             if node['type']=='Dataset' and p.get('source')=='file':
@@ -36,11 +41,15 @@ class FlowCoordinator(QObject):
             'outputs':{} if stale else self.public['nodes'],'last_outputs':self.public['nodes'] if not stale else {},
             'ready':self.public.get('ready',0) if not stale else 0,'errors':self.public.get('errors',0) if not stale else 0,
             'computed':self.public.get('computed',0),'cached':self.public.get('cached',0),'stale':stale,'auto':self.auto,
+            'active_node':self.active_node if getattr(self.bridge.controller,'busy',False) and self.signature()==self.running_signature else None,
             'ports':{k:list(__import__('mlstudio.workflow',fromlist=['PORTS']).PORTS[k]) for k,_,_,_ in CATALOG}}
 
     def on_progress(self,key):
         # A lightweight progress message avoids replacing the DOM while a native drag is active.
-        self.bridge.on_status('Workflow · '+key+' · computing connected step…')
+        event=json.loads(key)
+        if event['signature']!=self.signature():return
+        self.active_node=event['node']
+        self.bridge.on_status('Workflow · '+event['node']+' · computing connected step…')
 
     def command(self,action,data):
         c=self.bridge.controller
@@ -60,6 +69,7 @@ class FlowCoordinator(QObject):
             def loaded(frame):
                 node['params']={'source':'file','path':str(Path(path).resolve())}
                 stat=Path(path).stat();self.source_cache[str(Path(path).resolve())]=(stat.st_size,stat.st_mtime_ns,frame)
+                c.workflow_sources[str(key)]=frame.copy(deep=True)
                 if c.dataset is None:
                     c.source=path;c.import_options={};c.dataset=DatasetVersions(frame);c.issues=analyze(frame);c.preparation=None;c.refresh_data()
                 self.last_signature=None
@@ -107,29 +117,51 @@ class FlowCoordinator(QObject):
             except ValueError as exc:evaluation_error=str(exc)
         target,algorithm=c.target.currentText(),c.algorithm.currentText();prep=self.bridge.training_preparation()
         dataset_key=c.dataset.revision_id if c.dataset else None
+        self.running_signature=signature;self.active_node=None
         def work():
             try:
                 from .data import load_csv
-                sources={};versions={};active_paths=set()
+                sources={};versions={};active_paths=set();source_updates={}
                 for key,node in graph.nodes.items():
                     p=node.get('params',{})
                     if node['type']=='Dataset' and p.get('source')=='file':
-                        path=p.get('path','');active_paths.add(path)
+                        path=p.get('path','');active_paths.add(path);embedded=getattr(c,'workflow_sources',{}).get(key)
                         try:
-                            stat=Path(path).stat();version=(stat.st_size,stat.st_mtime_ns);cached=self.source_cache.get(path)
-                            data=cached[2] if cached and cached[:2]==version and not force else load_csv(path)
+                            exists=Path(path).is_file()
+                            if isinstance(embedded,pd.DataFrame) and not force:
+                                data=embedded.copy(deep=True)
+                            elif exists:
+                                stat=Path(path).stat();version=(stat.st_size,stat.st_mtime_ns);cached=self.source_cache.get(path)
+                                data=cached[2] if cached and cached[:2]==version and not force else load_csv(path)
+                                self.source_cache[path]=(version[0],version[1],data)
+                            elif isinstance(embedded,pd.DataFrame):
+                                data=embedded.copy(deep=True)
+                            else:
+                                raise FileNotFoundError(path)
                             if len(data)>20000 or len(data.columns)>300:raise ValueError('Workflow CSV exceeds 20,000 rows / 300 columns.')
-                            self.source_cache[path]=(*version,data);sources[key]=data;versions[key]=[path,*version,id(data)]
+                            source_updates[key]=data
+                            sources[key]=data
+                            content_hash=hashlib.sha256(json.dumps([list(data.columns),[str(dtype) for dtype in data.dtypes]],ensure_ascii=False).encode()+pd.util.hash_pandas_object(data,index=True).values.tobytes()).hexdigest()
+                            versions[key]=[path,content_hash]
                         except Exception as exc:sources[key]='CSV unavailable: '+str(exc);versions[key]=[path,'unavailable']
                 self.source_cache={p:v for p,v in self.source_cache.items() if p in active_paths}
                 if force:self.engine.cache.clear()
-                return self.engine.run(payload,frame,target,algorithm,prep,{'workspace':dataset_key,'files':versions},self.progress.emit,evaluation_error,sources,True)
+                result=self.engine.run(payload,frame,target,algorithm,prep,{'workspace':dataset_key,'files':versions},lambda node:self.progress.emit(json.dumps({'signature':signature,'node':str(node)})),evaluation_error,sources,True)
+                return result,source_updates
             except Exception as exc:
                 self.engine.values={};self.engine.fitted=[]
-                return {'nodes':{key:{'status':'error','message':str(exc)} for key in graph.nodes},'ready':0,'errors':len(graph.nodes),'computed':0,'cached':0}
-        def complete(result):
+                return {'nodes':{key:{'status':'error','message':str(exc)} for key in graph.nodes},'ready':0,'errors':len(graph.nodes),'computed':0,'cached':0},{}
+        def complete(outcome):
+            self.active_node=None;self.running_signature=None
             if self.signature()!=signature:return
-            self.public=result;self.last_signature=signature
+            result,source_updates=outcome
+            if source_updates:
+                workflow_sources=getattr(c,'workflow_sources',None)
+                if workflow_sources is None:
+                    workflow_sources={}
+                    c.workflow_sources=workflow_sources
+                workflow_sources.update({key:value.copy(deep=True) for key,value in source_updates.items()})
+            self.public=result;self.last_signature=self.signature()
             for fitted in self.engine.fitted:
                 c.store.add(fitted.metadata['algorithm'],{'metrics':fitted.metrics,'metadata':fitted.metadata,'origin':'Reactive workflow'})
             if self.engine.fitted:c.refresh_history()

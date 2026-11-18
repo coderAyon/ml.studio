@@ -40,11 +40,12 @@ def build_chart(frame,config):
     if not isinstance(config,dict):raise ValueError('Choose your chart settings.')
     if frame.empty or len(frame)>250000:raise ValueError('Dataset visuals supports 1–250,000 active rows.')
     kind=config.get('kind','scatter')
-    if kind not in {'scatter','histogram','box','bar','correlation'}:raise ValueError('Choose a chart from the available tabs.')
+    if kind not in {'scatter','histogram','box','bar','correlation','missing'}:raise ValueError('Choose a chart from the available tabs.')
     columns=config.get('columns',[])
     if not isinstance(columns,list) or len(set(columns))!=len(columns) or any(c not in frame for c in columns):
         raise ValueError('Choose distinct columns from the dataset.')
-    if not columns and kind!='bar':raise ValueError('Choose at least one numeric measurement.')
+    if kind=='missing' and not 1<=len(columns)<=40:raise ValueError('Choose 1–40 columns for the missingness map.')
+    if not columns and kind not in {'bar','missing'}:raise ValueError('Choose at least one numeric measurement.')
     color=COLORS.get(config.get('color','purple'))
     if color is None:raise ValueError('Choose one of the available chart colors.')
     opacity=config.get('opacity',.65);point_size=config.get('point_size',22)
@@ -54,7 +55,7 @@ def build_chart(frame,config):
     titles={key:str(config.get(key,'')).strip()[:160] for key in ['title','xlabel','ylabel']}
     rule=config.get('outlier_method','iqr');show=config.get('show_outliers',True)
     if type(show) is not bool:raise ValueError('Choose whether to show outliers.')
-    outlier_cols=columns if kind!='bar' else []
+    outlier_cols=columns if kind not in {'bar','missing'} else []
     if any(c not in numeric_columns(frame) for c in outlier_cols):raise ValueError('Choose numeric columns for this chart.')
     mask,fields=detect_outliers(frame,outlier_cols,rule) if outlier_cols else (np.zeros(len(frame),dtype=bool),[])
     flagged_positions=np.flatnonzero(mask)
@@ -65,8 +66,43 @@ def build_chart(frame,config):
               'preview':{'columns':['Active row',*eligible_columns],'index':list(range(len(positions))),
                          'data':[[int(pos)+1,*row] for pos,row in zip(positions,preview_values)]},
               'note':'Outliers are unusual values, not confirmed errors. Counts use all active rows. Missing and infinite values are excluded from numeric outlier rules. At most 50 flagged rows are displayed.'}
-    support=None;pair_table=None
-    if kind=='correlation':
+    support=None;pair_table=None;missingness=None
+    if kind=='missing':
+        from matplotlib.colors import ListedColormap
+        sampled_positions=np.linspace(0,len(frame)-1,min(len(frame),300),dtype=np.int64)
+        sampled=frame.iloc[sampled_positions][columns].isna().to_numpy(dtype=np.uint8)
+        missing_counts=frame[columns].isna().sum()
+        missing_total=int(missing_counts.sum());total_cells=int(len(frame)*len(columns))
+        missingness={'total_missing':missing_total,'total_cells':total_cells,
+                     'percent_missing':float(missing_total/total_cells*100) if total_cells else 0.0,
+                     'sampled_rows':int(len(sampled_positions)),
+                     'sampled_first_row':int(sampled_positions[0])+1,
+                     'sampled_last_row':int(sampled_positions[-1])+1}
+        figure=Figure(figsize=(max(8,min(16,5+len(columns)*.25)),5.2),layout='constrained')
+        axis=figure.add_subplot(111)
+        colors=ListedColormap(['#eee8fb','#df5873'])
+        image=axis.imshow(sampled,aspect='auto',interpolation='nearest',cmap=colors,vmin=0,vmax=1)
+        axis.set_xticks(range(len(columns)),columns,rotation=35,ha='right')
+        tick_positions=np.unique(np.linspace(0,len(sampled_positions)-1,min(6,len(sampled_positions)),dtype=np.int64))
+        axis.set_yticks(tick_positions,[str(int(sampled_positions[i])+1) for i in tick_positions])
+        axis.set_ylabel('Active row number · sampled evenly')
+        axis.set_xlabel('Dataset column')
+        colorbar=figure.colorbar(image,ax=axis,ticks=[0,1],fraction=.025,pad=.02)
+        colorbar.ax.set_yticklabels(['Present','Missing'])
+        table={'columns':['Column','Missing values','Missing %','Present values'],
+               'index':list(range(len(columns))),
+               'data':[[c,int(missing_counts[c]),float(missing_counts[c]/len(frame)*100),int(len(frame)-missing_counts[c])] for c in columns]}
+        notes=[f'The map displays {len(sampled_positions):,} deterministic, evenly spaced active rows; exact missing counts and percentages use all {len(frame):,} active rows. The chart is read-only.']
+        insights=[f'{missing_total:,} of {total_cells:,} selected cells are missing ({missingness["percent_missing"]:.2f}%).']
+        ranked=missing_counts.sort_values(ascending=False,kind='stable')
+        if missing_total:
+            top=ranked[ranked>0].index[0]
+            insights.append(f'Largest gap: {top} has {int(missing_counts[top]):,} missing values ({missing_counts[top]/len(frame)*100:.2f}%).')
+        else:
+            insights.append('No missing values were found in the selected columns.')
+        title=titles['title'] or 'Missing-value map'
+        support=None
+    elif kind=='correlation':
         if not 2<=len(columns)<=20:raise ValueError('Choose 2–20 numeric columns for a correlation matrix.')
         method=config.get('correlation','pearson')
         if method not in {'pearson','spearman','kendall'}:raise ValueError('Choose Pearson, Spearman or Kendall correlation.')
@@ -181,7 +217,7 @@ def build_chart(frame,config):
     if kind=='correlation':
         if titles['xlabel']:axis.set_xlabel(titles['xlabel'])
         if titles['ylabel']:axis.set_ylabel(titles['ylabel'])
-    if config.get('grid',True) and kind!='correlation':axis.grid(axis='y',alpha=.17);axis.set_axisbelow(True)
+    if config.get('grid',True) and kind not in {'correlation','missing'}:axis.grid(axis='y',alpha=.17);axis.set_axisbelow(True)
     interactive=None
     if kind=='scatter':
         interactive={'columns':columns,'points':[[int(pos),float(frame.iloc[pos][columns[0]]),float(frame.iloc[pos][columns[1]])] for pos in chosen],
@@ -189,7 +225,7 @@ def build_chart(frame,config):
             'note':'Up to 5,000 finite points shown. Region selection checks all active rows, including points omitted from this display.'}
     from .chart_style import style_figure
     style_figure(figure)
-    return {'title':title,'kind':kind,'config':config,'table':table,'support':support,'pairs':pair_table,'interactive':interactive,
+    return {'title':title,'kind':kind,'config':config,'table':table,'support':support,'pairs':pair_table,'interactive':interactive,'missingness':missingness,
             'insights':insights,'outliers':outliers,'rows':len(frame),
             'protocol':' '.join(notes)+' All chart operations are exploratory and leave the active dataset unchanged.'},figure
 

@@ -1,0 +1,42 @@
+{
+  "date": "2026-10-30",
+  "source": "Working source checkout; root launcher retained; frozen candidates not rebuilt",
+  "full_suite": {
+    "passed": 472,
+    "warnings": 14,
+    "seconds": 64.34
+  },
+  "native_upgrade": {
+    "passed": true,
+    "checks": [
+      "Target Shift Guard, receipt export, six real toolbox shortcuts and source preservation",
+      "Actual period contributions, CSV export and six responsive driver layouts",
+      "Exact full-data background query and original row positions",
+      "Revision-scoped node progress and reduced-motion preference"
+    ]
+  },
+  "reactive_workflow_checks": 11,
+  "layouts": {
+    "existing_ml": 48,
+    "existing_business": 48,
+    "new_drivers": 6
+  },
+  "light_contrast_samples": {
+    "body": 15.74,
+    "secondary": 7.4,
+    "primary": 8.61
+  },
+  "large_native_ui_functional_passed": true,
+  "large_native_responsiveness_budget_met": false,
+  "large_ui_record": "large-ui.json",
+  "native_record": "native.json",
+  "peak_sampled_main_process_working_set_mib": 1522.44,
+  "remaining": [
+    "Import/search still exceed the200ms maximum main-event-loop-gap budget",
+    "Search completion latency and retained-version memory",
+    "Cancellation/crash recovery and persistent job logs",
+    "Current installer/upgrade/uninstall and clean Windows offline acceptance",
+    "Current frozen bundle rebuild, signing/update/rollback acceptance"
+  ],
+  "scope": "Functional and layout checks do not certify a market-ready product or universal Orange/Weka parity."
+}

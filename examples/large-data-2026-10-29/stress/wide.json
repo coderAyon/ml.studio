@@ -1,0 +1,72 @@
+{
+  "case": "wide",
+  "pid": 18744,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.1545,
+      "cpu_seconds": 0.2344,
+      "peak_working_set_mb": 260.32,
+      "peak_private_mb": 1519.77,
+      "details": {
+        "rows": 5000,
+        "columns": 501,
+        "csv_mb": 18.49,
+        "frame_mb": 19.11
+      }
+    },
+    {
+      "name": "Full quality analysis",
+      "status": "passed",
+      "seconds": 1.2148,
+      "cpu_seconds": 1.2031,
+      "peak_working_set_mb": 227.69,
+      "peak_private_mb": 900.21,
+      "details": {
+        "findings": 500
+      }
+    },
+    {
+      "name": "Full column profile",
+      "status": "passed",
+      "seconds": 3.7544,
+      "cpu_seconds": 3.7656,
+      "peak_working_set_mb": 229.69,
+      "peak_private_mb": 902.59,
+      "details": {
+        "rows": 5000,
+        "columns": 501,
+        "missing_cells": 0
+      }
+    },
+    {
+      "name": "Create versioned dataset",
+      "status": "passed",
+      "seconds": 0.0057,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 230.9,
+      "peak_private_mb": 904.34
+    },
+    {
+      "name": "Full-width first/last table pages",
+      "status": "passed",
+      "seconds": 0.0082,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 230.93,
+      "peak_private_mb": 904.34,
+      "details": {
+        "first_page_rows": 100,
+        "last_page_rows": 100,
+        "all_columns": 501
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "f654ac86d2a0318ee04689cf9007adf26f492bb06bace777c0c6aa08d9b386fa"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

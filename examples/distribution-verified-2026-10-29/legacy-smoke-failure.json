@@ -1,0 +1,11 @@
+{
+  "command": "MLStudio.exe --audit-fix-smoke <isolated output>",
+  "passed": false,
+  "last_verified_checks": 8,
+  "failure": "Legacy QA selector .library-node[data-kind=Dataset] no longer exists in the current canvas. JavaScript logs Cannot read properties of null (reading click), followed by timeout.",
+  "replacement_verified_checks": {
+    "student_prediction_runtime": 6,
+    "current_reactive_workflow_runtime": 11
+  },
+  "status": "Legacy acceptance script needs migration; this command is not counted as passing. No product defect is inferred from the selector timeout alone."
+}

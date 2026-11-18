@@ -61,6 +61,37 @@ def test_versions_preserve_original_and_branch():
     assert len(versions.log) == 1
 
 
+def test_current_view_is_read_only_by_contract_while_current_stays_defensive():
+    original = pd.DataFrame({"x": [1, 2]})
+    versions = DatasetVersions(original)
+    assert versions.current_view is versions.versions[versions.index]
+    detached = versions.current
+    detached.loc[0, "x"] = 99
+    assert versions.current_view.loc[0, "x"] == 1
+    assert original.loc[0, "x"] == 1
+
+
+def test_profile_caches_matching_outlier_masks_for_the_active_revision():
+    versions = DatasetVersions(pd.DataFrame({"x": [1., 2., 3., 4., 200.]}))
+    summary = versions.describe()
+    masks = versions.outlier_masks()
+    assert masks["x"].dtype == np.bool_
+    assert int(masks["x"].sum()) == summary["fields"][0]["outliers"]["outlier_count"] == 1
+    assert np.flatnonzero(masks["x"]).tolist() == [4]
+
+
+def test_profile_caches_union_row_and_cell_outlier_counts():
+    versions = DatasetVersions(pd.DataFrame({
+        "a": [1., 2., 3., 200.], "b": [10., 20., 30., 300.], "label": ["x"]*4
+    }))
+    summary = versions.describe()
+    assert versions.outlier_counts() == (1, 2)
+    assert versions.outlier_counts()[1] == sum(
+        field["outliers"]["outlier_count"] for field in summary["fields"]
+        if field.get("outliers", {}).get("outlier_count") is not None
+    )
+
+
 def test_graph_validation_execution_and_roundtrip(tmp_path):
     graph = Graph({"1": {"type": "Dataset"}, "2": {"type": "Remove duplicates"}}, [("1", "2")])
     assert graph.order() == ["1", "2"]

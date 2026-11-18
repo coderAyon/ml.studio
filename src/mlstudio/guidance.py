@@ -14,8 +14,35 @@ def visual_summary(frame, x=None, y=None, category=None):
     category = category if category in sample else (categorical or [x])[0]
     histogram = None
     if x:
-        counts, edges = np.histogram(sample[x].dropna().to_numpy(dtype=float), bins=min(16, max(3, sample[x].nunique())))
-        histogram = {"column": x, "counts": counts.tolist(), "edges": edges.tolist()}
+        observed=sample[x].dropna()
+        # Float plotting cannot distinguish adjacent integers beyond 2**53. Keep
+        # integer boundaries exact so IDs and large financial values do not crash
+        # NumPy's histogram or silently merge into a zero-width float range.
+        if pd.api.types.is_integer_dtype(observed.dtype) and any(abs(int(v))>2**53 for v in observed):
+            exact=[int(v) for v in observed];low,high=min(exact),max(exact)
+            bins=min(16,max(1,len(set(exact))))
+            if low==high:
+                counts=[len(exact)];labels=[f"{low:,}"]
+            else:
+                width=high-low+1;counts=[0]*bins
+                for value in exact:counts[min(bins-1,(value-low)*bins//width)]+=1
+                labels=[f"{low+i*width//bins:,}–{low+min(width-1,(i+1)*width//bins-1):,}" for i in range(bins)]
+            histogram={"column":x,"counts":counts,"labels":labels}
+        else:
+            values=observed.to_numpy(dtype=float)
+            if not np.isfinite(values).all():values=values[np.isfinite(values)]
+            if not len(values):
+                histogram={"column":x,"counts":[],"edges":[]}
+            else:
+                distinct=np.unique(values).size
+                bins=min(16,max(1,distinct))
+                if values.min()==values.max():
+                    center=float(values[0]);edges=[float(np.nextafter(center,-np.inf)),float(np.nextafter(center,np.inf))]
+                    counts=[len(values)]
+                else:
+                    counts,edges=np.histogram(values,bins=min(16,max(3,distinct)))
+                    counts,edges=counts.tolist(),edges.tolist()
+                histogram={"column":x,"counts":counts,"edges":edges}
     scatter = None
     if x and y:
         pairs = sample[[x, y]].dropna()
@@ -43,12 +70,13 @@ MODEL_NOTES = {
 }
 
 
-def preprocessing_plan(frame, target="", task="classification"):
+def preprocessing_plan(frame, target="", task="classification", summary=None):
     """Actionable evidence-based steps; learned preprocessing stays inside training."""
     steps, warnings = [], []
     def add(title, columns, reason, operation=None, risk="", stage="review"):
         steps.append({"title":title,"columns":columns,"reason":reason,"operation":operation,"risk":risk,"stage":stage})
     features = [c for c in frame if c != target]
+    fields={f['name']:f for f in summary['fields']} if summary else {}
     if len(frame) < 100:
         warnings.append(f"Small dataset: only {len(frame)} rows. Validation estimates may have high variance.")
     if not target:
@@ -71,21 +99,25 @@ def preprocessing_plan(frame, target="", task="classification"):
                 warnings.append("Imbalanced target: review per-class recall and F1 rather than accuracy alone. Current estimators use default class weights.")
         elif not pd.api.types.is_numeric_dtype(s):
             warnings.append("Regression needs a numeric target. Review the type or choose classification for category labels.")
-    if frame.duplicated().any():
-        add("Review repeated observations", [], f"{int(frame.duplicated().sum())} exact repeated rows. Check whether records represent the same subject before splitting.", "Remove duplicates", "Repeated measurements can be valid. Removing them changes the sample.")
+    duplicates=summary['duplicate_rows'] if summary else int(frame.duplicated().sum())
+    if duplicates:
+        add("Review repeated observations", [], f"{duplicates} exact repeated rows. Check whether records represent the same subject before splitting.", "Remove duplicates", "Repeated measurements can be valid. Removing them changes the sample.")
     categories = []
     numeric = []
     for c in features:
         s = frame[c]
+        unique=fields[c]['unique'] if c in fields else s.nunique()
+        missing=fields[c]['missing'] if c in fields else int(s.isna().sum())
         is_numeric = pd.api.types.is_numeric_dtype(s)
         (numeric if is_numeric else categories).append(c)
-        if is_numeric and s.isin([np.inf,-np.inf]).any():
+        infinite=fields[c].get('infinite',0) if c in fields else s.isin([np.inf,-np.inf]).any() if is_numeric else False
+        if is_numeric and infinite:
             add("Review infinite values",[c],"Some entries are positive or negative infinity. Training cannot use them directly.","Replace infinity with missing","Confirm the original values and their meaning before converting them to missing.")
-        if s.nunique() <= 1:
-            add("Review an empty or constant feature", [c], f"{c} has {s.nunique()} distinct observed values and cannot distinguish records.", "Drop columns", "Exclude only after domain review; original data remains preserved.")
-        if s.isna().any():
+        if unique <= 1:
+            add("Review an empty or constant feature", [c], f"{c} has {unique} distinct observed values and cannot distinguish records.", "Drop columns", "Exclude only after domain review; original data remains preserved.")
+        if missing:
             strategy = "median" if is_numeric else "most-frequent"
-            add(f"Handle missing values in {c}", [c], f"{int(s.isna().sum())} values are missing ({s.isna().mean():.1%}). The training pipeline fits {strategy} imputation on training rows only.", stage="training", risk="Full-dataset imputation before evaluation leaks validation information. No single strategy suits every dataset.")
+            add(f"Handle missing values in {c}", [c], f"{missing} values are missing ({missing/max(1,len(frame)):.1%}). The training pipeline fits {strategy} imputation on training rows only.", stage="training", risk="Full-dataset imputation before evaluation leaks validation information. No single strategy suits every dataset.")
         if not is_numeric:
             strings = s.dropna().astype(str)
             count = int(strings.ne(strings.str.strip()).sum())
@@ -93,7 +125,7 @@ def preprocessing_plan(frame, target="", task="classification"):
                 add("Trim surrounding whitespace", [c], f"{count} labels have leading or trailing whitespace.", "Trim whitespace", "Review the proposed labels before applying.")
             if strings.nunique()>strings.str.strip().str.lower().nunique():
                 add("Review equivalent labels", [c], "Some categories differ only by case or whitespace.", "Lowercase labels", "Case may be meaningful; do not merge labels automatically.")
-        if len(frame)>10 and s.nunique()/len(frame)>.95 and (not is_numeric or str(c).lower() in {"id","index","row_id","identifier"}):
+        if len(frame)>10 and unique/len(frame)>.95 and (not is_numeric or str(c).lower() in {"id","index","row_id","identifier"}):
             add("Review a possible identifier", [c], "Nearly every value is unique. Check whether this feature describes an identity rather than a transferable pattern.", "Drop columns", "Uniqueness alone does not prove leakage or irrelevance.")
     if categories:
         add("Encode categorical features", categories, "Training uses one-hot encoding with unknown-category handling and a maximum of 100 categories per feature. It is fitted on training data only.", stage="training", risk="High-cardinality labels may still produce many weak features; review identifier-like columns.")

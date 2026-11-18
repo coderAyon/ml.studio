@@ -10,6 +10,7 @@ import pandas as pd
 from .workflow import Graph,PORTS,MULTI_INPUTS
 from .training import train,compare,TrainingResult,REGRESSION,prediction_inputs
 from .training_prep import validate_preparation
+from .jobs import checkpoint
 
 CATALOG=[('Dataset','Import CSV','Data','database'),('Data table','Data table','Data','table'),
  ('Select columns','Select columns','Data','columns'),('Remove duplicates','Remove duplicates','Prepare','filter'),
@@ -81,6 +82,7 @@ class FlowEngine:
         if not strict_sources and frame is not None and (len(frame)>20000 or len(frame.columns)>300):raise ValueError('Workflow supports up to 20,000 rows and 300 columns. Use a smaller extract.')
         defaults=validate_preparation(preparation);nodes={};values={};keys={};computed=cached=0;fitted=[]
         for key in order:
+            checkpoint()
             node=graph.nodes[key];kind=node['type'];parents=[a for a,b in graph.edges if b==key];parent=parents[0] if parents else None
             source_frame=frame;source_error=evaluation_error
             if kind=='Dataset' and strict_sources:

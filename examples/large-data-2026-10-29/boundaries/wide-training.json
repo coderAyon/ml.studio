@@ -1,0 +1,66 @@
+{
+  "case": "wide-training",
+  "pid": 9324,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.1567,
+      "cpu_seconds": 0.2344,
+      "peak_working_set_mb": 261.03,
+      "peak_private_mb": 1520.24,
+      "details": {
+        "rows": 5000,
+        "columns": 501,
+        "csv_mb": 18.49,
+        "frame_mb": 19.11
+      }
+    },
+    {
+      "name": "Reject 500 retained training features",
+      "status": "passed",
+      "seconds": 0.0031,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 205.09,
+      "peak_private_mb": 878.16,
+      "details": {
+        "rejected_input_features": 500,
+        "message": "Model Lab supports at most 200 retained input features. Exclude unused columns in Prepare data."
+      }
+    },
+    {
+      "name": "Train 200 explicitly selected features",
+      "status": "passed",
+      "seconds": 2.0564,
+      "cpu_seconds": 1.9688,
+      "peak_working_set_mb": 235.62,
+      "peak_private_mb": 908.45,
+      "details": {
+        "rows": 5000,
+        "retained_features": 200,
+        "heldout_rows": 1250,
+        "accuracy": 0.4984,
+        "scope": "Synthetic independent labels; correctness/resource test, not model-quality evidence."
+      }
+    },
+    {
+      "name": "Encoded memory budget rejection",
+      "status": "passed",
+      "seconds": 0.0422,
+      "cpu_seconds": 0.0469,
+      "peak_working_set_mb": 213.9,
+      "peak_private_mb": 887.29,
+      "details": {
+        "dense_cells_at_least": 5960000,
+        "message": "Too many encoded category values for the local memory budget. Exclude identifier/high-cardinality columns or use a smaller dataset."
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "f654ac86d2a0318ee04689cf9007adf26f492bb06bace777c0c6aa08d9b386fa"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

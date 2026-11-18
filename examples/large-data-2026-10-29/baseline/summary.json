@@ -1,0 +1,174 @@
+[
+  {
+    "case": "covertype-full",
+    "pid": 20032,
+    "status": "running",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.3194,
+        "cpu_seconds": 1.4062,
+        "peak_working_set_mb": 690.95,
+        "peak_private_mb": 2068.88,
+        "details": {
+          "rows": 581012,
+          "columns": 55,
+          "csv_mb": 75.17,
+          "frame_mb": 243.8
+        }
+      },
+      {
+        "name": "Full quality analysis",
+        "status": "passed",
+        "seconds": 4.908,
+        "cpu_seconds": 4.8594,
+        "peak_working_set_mb": 713.65,
+        "peak_private_mb": 1387.18,
+        "details": {
+          "findings": 94
+        }
+      },
+      {
+        "name": "Full column profile",
+        "status": "passed",
+        "seconds": 9.1433,
+        "cpu_seconds": 9.1094,
+        "peak_working_set_mb": 725.95,
+        "peak_private_mb": 1400.87,
+        "details": {
+          "rows": 581012,
+          "columns": 55,
+          "missing_cells": 0
+        }
+      },
+      {
+        "name": "Create versioned dataset",
+        "status": "passed",
+        "seconds": 0.0502,
+        "cpu_seconds": 0.0469,
+        "peak_working_set_mb": 689.98,
+        "peak_private_mb": 1362.91
+      },
+      {
+        "name": "Full-width first/last table pages",
+        "status": "passed",
+        "seconds": 0.0846,
+        "cpu_seconds": 0.0781,
+        "peak_working_set_mb": 902.91,
+        "peak_private_mb": 1607.25,
+        "details": {
+          "first_page_rows": 100,
+          "last_page_rows": 100,
+          "all_columns": 55
+        }
+      },
+      {
+        "name": "Cleaning preview",
+        "status": "passed",
+        "seconds": 1.9289,
+        "cpu_seconds": 1.8906,
+        "peak_working_set_mb": 1092.02,
+        "peak_private_mb": 1767.55,
+        "details": {
+          "before_rows": 581012,
+          "after_rows": 283301,
+          "before_columns": 55,
+          "after_columns": 55,
+          "affected_rows": 297711,
+          "changed_cells": 0,
+          "removed_rows": 297711,
+          "removed_columns": 0,
+          "before_missing": 0,
+          "after_missing": 0,
+          "before_duplicates": 0,
+          "after_duplicates": 0
+        }
+      },
+      {
+        "name": "Apply / Undo / Redo",
+        "status": "passed",
+        "seconds": 0.5573,
+        "cpu_seconds": 0.5469,
+        "peak_working_set_mb": 1242.99,
+        "peak_private_mb": 1976.99,
+        "details": {
+          "retained_rows": 283301,
+          "undo_redo": true
+        }
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  },
+  {
+    "case": "guards",
+    "pid": 19392,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.2961,
+        "cpu_seconds": 1.4219,
+        "peak_working_set_mb": 707.13,
+        "peak_private_mb": 2074.63,
+        "details": {
+          "rows": 581012,
+          "columns": 55,
+          "csv_mb": 75.17,
+          "frame_mb": 243.8
+        }
+      },
+      {
+        "name": "Training >20k",
+        "status": "passed",
+        "seconds": 0.0029,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.42,
+        "peak_private_mb": 1102.35,
+        "details": {
+          "clear_rejection": "Model Lab supports 8\u201320,000 rows and up to 200 input features. Use a smaller extract or research validation for a suitable design."
+        }
+      },
+      {
+        "name": "Visuals >250k",
+        "status": "passed",
+        "seconds": 0.0005,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.42,
+        "peak_private_mb": 1102.35,
+        "details": {
+          "clear_rejection": "Dataset visuals supports 1\u2013250,000 active rows."
+        }
+      },
+      {
+        "name": "Business >100k",
+        "status": "passed",
+        "seconds": 0.0006,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.43,
+        "peak_private_mb": 1102.35,
+        "details": {
+          "clear_rejection": "Business analysis supports up to 100,000 rows and 300 columns."
+        }
+      },
+      {
+        "name": "Clustering >10k",
+        "status": "passed",
+        "seconds": 0.0012,
+        "cpu_seconds": 0.0,
+        "peak_working_set_mb": 429.51,
+        "peak_private_mb": 1102.35,
+        "details": {
+          "clear_rejection": "Use at most 10,000 rows for this exploratory clustering release."
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  }
+]

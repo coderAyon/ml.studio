@@ -115,6 +115,116 @@ def test_project_roundtrip_preserves_node_parameters_and_incomplete_steps(tmp_pa
     c.close()
 
 
+def wait_for_work(controller):
+    from PySide6.QtCore import QEventLoop, QTimer
+    for _ in range(200):
+        if not controller.busy:
+            return
+        loop = QEventLoop()
+        QTimer.singleShot(20, loop.quit)
+        loop.exec()
+    pytest.fail('The background operation did not finish.')
+
+
+@pytest.mark.parametrize('damage', ['missing import', 'invalid position', 'invalid algorithm'])
+def test_rejected_project_preserves_current_workspace(tmp_path, monkeypatch, damage):
+    import json
+    from PySide6.QtWidgets import QFileDialog
+    from test_bridge import controller_with_data
+    from mlstudio.workflow import Graph
+
+    app, controller, bridge = controller_with_data(tmp_path)
+    original = tmp_path / 'original.json'
+    controller.import_options = {}
+    controller.canvas.restore(Graph({'1': {'type': 'Dataset', 'position': [20, 20]}}))
+    controller.save_project(str(original))
+    original_dataset = controller.dataset
+    original_graph = controller.canvas.snapshot()
+    payload = json.loads(original.read_text(encoding='utf-8'))
+    if damage == 'missing import':
+        del payload['import']
+    elif damage == 'invalid position':
+        payload['workflow']['nodes']['1']['position'] = ['bad', 'coordinates']
+    else:
+        payload['algorithm'] = ['not', 'a', 'choice']
+    rejected = tmp_path / 'rejected.json'
+    rejected.write_text(json.dumps(payload), encoding='utf-8')
+    notices = []
+    bridge.notice.connect(lambda notice: notices.append(json.loads(notice)))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(rejected), ''))
+
+    bridge.command('open')
+    wait_for_work(controller)
+
+    assert any(notice['kind'] == 'error' for notice in notices)
+    assert controller.dataset is original_dataset
+    assert controller.canvas.snapshot() is original_graph
+    assert controller.active_project_path == str(original)
+    controller.close()
+
+
+def test_project_reopens_file_backed_branches_without_original_csvs(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from test_bridge import controller_with_data
+    from mlstudio.workflow import Graph
+
+    app, controller, bridge = controller_with_data(tmp_path)
+    source = tmp_path / 'branch.csv'
+    controller.import_options = {}
+    source.write_text('sample,value\nA,10\nB,20\n', encoding='utf-8')
+    controller.canvas.restore(Graph({
+        '1': {'type': 'Dataset', 'position': [20, 20], 'params': {'source': 'file', 'path': str(source)}},
+        '2': {'type': 'Data table', 'position': [80, 20]},
+    }, [['1', '2']]))
+    project = tmp_path / 'project.json'
+    controller.save_project(str(project))
+    source.rename(tmp_path / 'relocated.csv')
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(project), ''))
+
+    bridge.command('open')
+    wait_for_work(controller)
+    bridge.command('flow_run', '{"force": true}')
+    wait_for_work(controller)
+
+    assert bridge.flow.public['nodes']['2']['status'] == 'ready'
+    assert bridge.flow.public['nodes']['2']['table']['data'] == [['A', 10], ['B', 20]]
+    controller.close()
+
+
+def test_forced_file_refresh_keeps_approval_until_source_content_changes(tmp_path):
+    import os
+    from test_bridge import controller_with_data
+    from mlstudio.workflow import Graph
+
+    app, controller, bridge = controller_with_data(tmp_path)
+    source = tmp_path / 'branch.csv'
+    source.write_text('x,y\n,10\n1,20\n2,30\n3,40\n4,50\n', encoding='utf-8')
+    controller.canvas.restore(Graph({
+        '1': {'type': 'Dataset', 'position': [20, 20], 'params': {'source': 'file', 'path': str(source)}},
+        '2': {'type': 'Impute missing', 'position': [80, 20]},
+        '3': {'type': 'Data table', 'position': [140, 20]},
+    }, [['1', '2'], ['2', '3']]))
+    bridge.command('flow_run')
+    wait_for_work(controller)
+    bridge.command('flow_impute', '{"id": "2"}')
+    wait_for_work(controller)
+    assert bridge.flow.public['nodes']['3']['status'] == 'ready'
+
+    bridge.command('flow_run', '{"force": true}')
+    wait_for_work(controller)
+    assert bridge.flow.public['nodes']['2']['status'] == 'ready'
+    assert bridge.flow.public['nodes']['3']['status'] == 'ready'
+
+    stat = source.stat()
+    source.write_text('x,y\n,10\n9,20\n2,30\n3,40\n4,50\n', encoding='utf-8')
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    bridge.command('flow_run', '{"force": true}')
+    wait_for_work(controller)
+    assert bridge.flow.public['nodes']['2']['status'] == 'pending'
+    assert bridge.flow.public['nodes']['3']['status'] == 'blocked'
+    controller.close()
+
+
 def test_prepared_output_does_not_require_an_outcome_for_unsupervised_preview():
     from mlstudio.flow_engine import FlowEngine
     engine=FlowEngine();g=graph();f=frame()

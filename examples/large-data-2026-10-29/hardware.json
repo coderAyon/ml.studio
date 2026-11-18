@@ -1,0 +1,14 @@
+{
+  "Name": "AMD Ryzen 5 PRO 4650U with Radeon Graphics",
+  "NumberOfCores": 6,
+  "NumberOfLogicalProcessors": 12,
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.14.7",
+  "physical_ram_gib": 15.33,
+  "sampling_interval_seconds": 0.05,
+  "memory_scope": "Main Python/Qt process only; renderer children excluded. Windows working-set and private bytes are separate measurements.",
+  "watchdog": {
+    "max_seconds_per_case": 240,
+    "max_worker_working_set_or_private_mb": 3000
+  }
+}

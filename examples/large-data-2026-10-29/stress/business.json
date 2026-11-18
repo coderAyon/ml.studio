@@ -1,0 +1,42 @@
+{
+  "case": "business",
+  "pid": 2804,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.1767,
+      "cpu_seconds": 0.1875,
+      "peak_working_set_mb": 195.57,
+      "peak_private_mb": 869.49,
+      "details": {
+        "rows": 100000,
+        "columns": 6,
+        "csv_mb": 4.54,
+        "frame_mb": 22.87
+      }
+    },
+    {
+      "name": "KPI / segments / trend / pivot / scenario",
+      "status": "passed",
+      "seconds": 0.5499,
+      "cpu_seconds": 0.5156,
+      "peak_working_set_mb": 220.24,
+      "peak_private_mb": 895.15,
+      "details": {
+        "rows": 100000,
+        "sales_total": 32392675.0,
+        "paired_profit": 12956825.0,
+        "drilldown_shown": 200,
+        "numeric_assertions": true
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "16e22c7d790c49860ebc650f5fb91d34bdf372d17fe57bd76c2323a4885cbf5f"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

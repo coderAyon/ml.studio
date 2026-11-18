@@ -1,0 +1,84 @@
+{
+  "case": "guards",
+  "pid": 9508,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.3435,
+      "cpu_seconds": 1.5312,
+      "peak_working_set_mb": 697.82,
+      "peak_private_mb": 2035.74,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "csv_mb": 75.17,
+        "frame_mb": 243.8
+      }
+    },
+    {
+      "name": "Training >20k",
+      "status": "passed",
+      "seconds": 0.0025,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.43,
+      "peak_private_mb": 1102.78,
+      "details": {
+        "clear_rejection": "Model Lab supports 8\u201320,000 rows and up to 200 input features. Use a smaller extract or research validation for a suitable design."
+      }
+    },
+    {
+      "name": "Visuals >250k",
+      "status": "passed",
+      "seconds": 0.0005,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.44,
+      "peak_private_mb": 1102.78,
+      "details": {
+        "clear_rejection": "Dataset visuals supports 1\u2013250,000 active rows."
+      }
+    },
+    {
+      "name": "Business >100k",
+      "status": "passed",
+      "seconds": 0.0005,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.44,
+      "peak_private_mb": 1102.78,
+      "details": {
+        "clear_rejection": "Business analysis supports up to 100,000 rows and 300 columns."
+      }
+    },
+    {
+      "name": "Clustering >10k",
+      "status": "passed",
+      "seconds": 0.0011,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.53,
+      "peak_private_mb": 1102.78,
+      "details": {
+        "clear_rejection": "Use at most 10,000 rows for this exploratory clustering release."
+      }
+    },
+    {
+      "name": "CSV file-size guard",
+      "status": "passed",
+      "seconds": 0.3394,
+      "cpu_seconds": 0.3438,
+      "peak_working_set_mb": 429.57,
+      "peak_private_mb": 1102.83,
+      "details": {
+        "file_bytes": 250000001,
+        "message": "This release supports dataset files up to 250 MB. Use a smaller extract.",
+        "content_not_parsed": true
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

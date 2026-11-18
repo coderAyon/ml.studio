@@ -1,5 +1,6 @@
 """Qt coordination for research experiments; CPU work stays off the UI thread."""
 from dataclasses import asdict
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ from .research import ResearchConfig, ResearchSession
 from .research_export import export_pack
 from .safety import safety_advice
 from .training import REGRESSION
+from .jobs import JobCancelled
 
 
 class ResearchCoordinator(QObject):
@@ -91,23 +93,29 @@ class ResearchCoordinator(QObject):
             source=Path(controller.source)
             fingerprint=hashlib.sha256(source.read_bytes() if source.is_file() else frame.to_json(orient="split",date_format="iso").encode()).hexdigest()
         else:fingerprint=self.fingerprint
+        exposure_hash=None
         if action=="research_final":
             if not data.get("confirmed"):raise ValueError("Confirm your candidate before unlocking the reserved final test.")
             if self.session is None or (self.session.comparison is None and self.session.impact_result is None):raise ValueError("Run development CV or an impact experiment before final evaluation.")
+            scored=bool(self.session.comparison and self.session.comparison.get('scored_folds')) or bool(self.session.impact_result and any(row.get('scored_folds') for row in self.session.impact_result.get('variants',[])))
+            if not scored:raise ValueError('The development design produced no valid comparison score. Review class coverage or choose a validation design that can evaluate every class before using the reserved final test.')
             if self.session.final_used:raise ValueError("Final test already inspected. Error Detective shows that one evaluation.")
             if self.prior_exposures and not data.get("acknowledge_exposure"):raise ValueError("This dataset has previous final-test exposure. Acknowledge that this result is exploratory, or use new external data.")
-            controller.store.record_final_exposure(fingerprint,hashlib.sha256(json.dumps(self.session.test_positions).encode()).hexdigest())
+            exposure_hash=hashlib.sha256(json.dumps(self.session.test_positions).encode()).hexdigest()
         def work():
-            session=self.session or ResearchSession(frame,cfg)
+            # A cancelled/failed worker must not mutate the published research
+            # session (final_used is deliberately one-shot after a real result).
+            session=copy.deepcopy(self.session) if self.session is not None else ResearchSession(frame,cfg)
             if action=="research_compare":session.compare(algorithms,self.progress.emit)
             elif action=="research_impact":session.impact(algorithm,self.progress.emit)
             else:session.evaluate_final(algorithm,variant)
             return session
         def complete(session):
             if self.signature()!=sig:return
+            if action=="research_final":controller.store.record_final_exposure(fingerprint,exposure_hash)
             self.session=session;self.key=sig;self.fingerprint=fingerprint
             self.cached=session.snapshot()
-            self.prior_exposures=controller.store.final_exposure_count(fingerprint)-(1 if action=="research_final" else 0)
+            self.prior_exposures=controller.store.final_exposure_count(fingerprint)
             payload={"metadata":{"target":cfg.target,"protocol":cfg.protocol,"features":session.features,"research_config":asdict(cfg)},"metrics":session.final_result["metrics"] if session.final_result else {},"research":self.cached}
             controller.store.add({"research_compare":"Reliability CV","research_impact":"Preprocessing Impact","research_final":"Final Evaluation"}[action],payload)
             controller.refresh_history()
@@ -119,6 +127,7 @@ class ResearchCoordinator(QObject):
         # controller message boxes from trapping the modern interface.
         def guarded():
             try:return {"value":function()}
+            except JobCancelled:raise
             except Exception as exc:return {"error":str(exc)}
         def done(result):
             if "error" in result:

@@ -1,0 +1,167 @@
+{
+  "date": "2026-10-29",
+  "verdict": "Large-data computation works in measured bounded cases; native UI responsiveness fails and public large-data readiness is not accepted.",
+  "production_behavior_changed_by_this_phase": false,
+  "hardware_record": "hardware.json",
+  "real_data_provenance": "provenance.json",
+  "synthetic_data_provenance": "synthetic-provenance.json",
+  "cases": [
+    {
+      "case": "real_full",
+      "record": "measured/covertype-full.json",
+      "status": "passed",
+      "stage_seconds_sum": 16.2672,
+      "max_sampled_main_working_set_mib": 1197.71,
+      "max_sampled_private_mib": 2079.66,
+      "warnings": []
+    },
+    {
+      "case": "charts_at_limit",
+      "record": "numeric-verified/covertype-charts.json",
+      "status": "passed",
+      "stage_seconds_sum": 5.144,
+      "max_sampled_main_working_set_mib": 662.68,
+      "max_sampled_private_mib": 2080.12,
+      "warnings": []
+    },
+    {
+      "case": "real_training_sample",
+      "record": "boundaries/covertype-training.json",
+      "status": "passed",
+      "stage_seconds_sum": 3.1186,
+      "max_sampled_main_working_set_mib": 738.45,
+      "max_sampled_private_mib": 2079.09,
+      "warnings": [
+        {
+          "category": "ConvergenceWarning",
+          "message": "lbfgs failed to converge after 100 iteration(s) (status=1):\nSTOP: TOTAL NO. OF ITERATIONS REACHED LIMIT\n\nIncrease the number of iterations to improve the convergence (max_iter=100).\nYou might also want to scale the data as shown in:\n    https://scikit-learn.org/stable/modules/preprocessing.html\nPlease also refer to the documentation for alternative solver options:\n    https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression"
+        }
+      ]
+    },
+    {
+      "case": "business_at_limit",
+      "record": "numeric-verified/business.json",
+      "status": "passed",
+      "stage_seconds_sum": 0.9905,
+      "max_sampled_main_working_set_mib": 218.62,
+      "max_sampled_private_mib": 893.49,
+      "warnings": []
+    },
+    {
+      "case": "million_row_engine",
+      "record": "stress/million.json",
+      "status": "passed",
+      "stage_seconds_sum": 17.2682,
+      "max_sampled_main_working_set_mib": 514.17,
+      "max_sampled_private_mib": 1967.59,
+      "warnings": []
+    },
+    {
+      "case": "wide_engine",
+      "record": "wide-final/wide.json",
+      "status": "passed",
+      "stage_seconds_sum": 4.9608,
+      "max_sampled_main_working_set_mib": 249.87,
+      "max_sampled_private_mib": 1519.77,
+      "warnings": []
+    },
+    {
+      "case": "wide_training",
+      "record": "boundaries/wide-training.json",
+      "status": "passed",
+      "stage_seconds_sum": 2.2584,
+      "max_sampled_main_working_set_mib": 261.03,
+      "max_sampled_private_mib": 1520.24,
+      "warnings": []
+    },
+    {
+      "case": "capacity_guards",
+      "record": "ui-confirmation/guards.json",
+      "status": "passed",
+      "stage_seconds_sum": 0.6875,
+      "max_sampled_main_working_set_mib": 697.82,
+      "max_sampled_private_mib": 2035.74,
+      "warnings": []
+    },
+    {
+      "case": "native_ui_first",
+      "record": "ui-baseline/ui-covertype.json",
+      "status": "failed",
+      "stage_seconds_sum": 62.9821,
+      "max_sampled_main_working_set_mib": 2083.94,
+      "max_sampled_private_mib": 2778.08,
+      "warnings": []
+    },
+    {
+      "case": "native_ui_repeated",
+      "record": "ui-confirmation/ui-covertype.json",
+      "status": "failed",
+      "stage_seconds_sum": 50.9532,
+      "max_sampled_main_working_set_mib": 1563.07,
+      "max_sampled_private_mib": 2361.39,
+      "warnings": []
+    }
+  ],
+  "native_ui_reproducible": {
+    "import_seconds": [
+      33.8524,
+      35.292
+    ],
+    "maximum_import_event_loop_gaps_ms": [
+      26186.3,
+      25822.4
+    ],
+    "search_seconds": [
+      10.9223,
+      12.1497
+    ],
+    "first_search_max_gap_ms": 10681.7,
+    "second_search": "Embedded JavaScript response timed out; no successful search acceptance claimed in this run.",
+    "training_on_full_data": "Correct engine size error logged; UI callback timed out after14.0244sec. Full dataset was never fitted."
+  },
+  "limits_verified": {
+    "training_rows": 20000,
+    "retained_training_features": 200,
+    "visual_rows": 250000,
+    "business_rows": 100000,
+    "exploratory_cluster_rows": 10000,
+    "csv_bytes": 250000000,
+    "dense_training_cells": 5000000
+  },
+  "source_preserved": true,
+  "regression_suite": {
+    "passed": 459,
+    "warnings": 14,
+    "seconds": 69.82
+  },
+  "known_harness_issues": "Early Windows report-file replace/read races were caught and bounded retries/read handling added. Only explicitly listed completed reruns count; native UI failures are product acceptance failures, not treated as passes.",
+  "next_repairs": [
+    "Background revision-aware exact profiles/outlier evidence shared across views",
+    "Asynchronous full-data table search/sort with latest-query guards and cancellation",
+    "Cheap training capacity preflight before target/context refresh and full-frame copies",
+    "Convergence warning presentation and validated iteration settings",
+    "Measure/limit retained versions and duplicate frame materialization"
+  ],
+  "final_source_hash_checks": [
+    {
+      "file": "covertype.csv",
+      "unchanged": true,
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    },
+    {
+      "file": "business.csv",
+      "unchanged": true,
+      "sha256": "16e22c7d790c49860ebc650f5fb91d34bdf372d17fe57bd76c2323a4885cbf5f"
+    },
+    {
+      "file": "million.csv",
+      "unchanged": true,
+      "sha256": "bf946aeabf7167dd228f693c467ebaad11e03c97d587390b6323997e9080d68f"
+    },
+    {
+      "file": "wide.csv",
+      "unchanged": true,
+      "sha256": "f654ac86d2a0318ee04689cf9007adf26f492bb06bace777c0c6aa08d9b386fa"
+    }
+  ]
+}

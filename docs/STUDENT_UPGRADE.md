@@ -32,7 +32,7 @@ Holdout diagnostic inputs are included in saved experiment metadata and model bu
 
 ## Verification
 
-- Automated suite: **155 passed**, 11 sklearn fixture warnings, 42.41 seconds. Output: `examples/student-upgrade-final-pytest.log`.
+- Automated suite at this historical checkpoint: **155 passed**, 11 sklearn fixture warnings, 42.41 seconds. The regenerable console log was removed during source housekeeping.
 - Refreshed contest audit: **46 passed checks**, including real CSV import/options, routes, all 22 supervised algorithms, both task comparisons, workflow actions, six chart types, 11 cleaning operations/Undo/Redo, CSV/log/HTML/PDF exports, exact project roundtrip/autosave, settings validation and background error recovery. Evidence: `examples/student-contest-exact/result.json`. This checks specified flows and representative cases, not every possible setting combination or performance scale.
 - New prediction/evaluation native acceptance: `examples/student-upgrade-verified/result.json`.
 - Home Light/Dark/High contrast and compact-window navigation: `examples/home-quiet-verified/result.json`.

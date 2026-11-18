@@ -1,0 +1,26 @@
+[
+  {
+    "file": "business.csv",
+    "rows": 100000,
+    "columns": 6,
+    "kind": "synthetic transactions; not market evidence",
+    "bytes": 4537537,
+    "sha256": "16e22c7d790c49860ebc650f5fb91d34bdf372d17fe57bd76c2323a4885cbf5f"
+  },
+  {
+    "file": "million.csv",
+    "rows": 1000000,
+    "columns": 12,
+    "kind": "synthetic tall mixed table; sentinel 200 at active row 1,000,000",
+    "bytes": 77692654,
+    "sha256": "bf946aeabf7167dd228f693c467ebaad11e03c97d587390b6323997e9080d68f"
+  },
+  {
+    "file": "wide.csv",
+    "rows": 5000,
+    "columns": 501,
+    "kind": "synthetic wide numeric table",
+    "bytes": 18493868,
+    "sha256": "f654ac86d2a0318ee04689cf9007adf26f492bb06bace777c0c6aa08d9b386fa"
+  }
+]

@@ -1,0 +1,71 @@
+{
+  "case": "guards",
+  "pid": 19392,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.2961,
+      "cpu_seconds": 1.4219,
+      "peak_working_set_mb": 707.13,
+      "peak_private_mb": 2074.63,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "csv_mb": 75.17,
+        "frame_mb": 243.8
+      }
+    },
+    {
+      "name": "Training >20k",
+      "status": "passed",
+      "seconds": 0.0029,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.42,
+      "peak_private_mb": 1102.35,
+      "details": {
+        "clear_rejection": "Model Lab supports 8\u201320,000 rows and up to 200 input features. Use a smaller extract or research validation for a suitable design."
+      }
+    },
+    {
+      "name": "Visuals >250k",
+      "status": "passed",
+      "seconds": 0.0005,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.42,
+      "peak_private_mb": 1102.35,
+      "details": {
+        "clear_rejection": "Dataset visuals supports 1\u2013250,000 active rows."
+      }
+    },
+    {
+      "name": "Business >100k",
+      "status": "passed",
+      "seconds": 0.0006,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.43,
+      "peak_private_mb": 1102.35,
+      "details": {
+        "clear_rejection": "Business analysis supports up to 100,000 rows and 300 columns."
+      }
+    },
+    {
+      "name": "Clustering >10k",
+      "status": "passed",
+      "seconds": 0.0012,
+      "cpu_seconds": 0.0,
+      "peak_working_set_mb": 429.51,
+      "peak_private_mb": 1102.35,
+      "details": {
+        "clear_rejection": "Use at most 10,000 rows for this exploratory clustering release."
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

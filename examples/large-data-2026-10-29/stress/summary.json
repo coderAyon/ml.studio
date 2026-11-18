@@ -1,0 +1,129 @@
+[
+  {
+    "case": "business",
+    "pid": 2804,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.1767,
+        "cpu_seconds": 0.1875,
+        "peak_working_set_mb": 195.57,
+        "peak_private_mb": 869.49,
+        "details": {
+          "rows": 100000,
+          "columns": 6,
+          "csv_mb": 4.54,
+          "frame_mb": 22.87
+        }
+      },
+      {
+        "name": "KPI / segments / trend / pivot / scenario",
+        "status": "passed",
+        "seconds": 0.5499,
+        "cpu_seconds": 0.5156,
+        "peak_working_set_mb": 220.24,
+        "peak_private_mb": 895.15,
+        "details": {
+          "rows": 100000,
+          "sales_total": 32392675.0,
+          "paired_profit": 12956825.0,
+          "drilldown_shown": 200,
+          "numeric_assertions": true
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "16e22c7d790c49860ebc650f5fb91d34bdf372d17fe57bd76c2323a4885cbf5f"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  },
+  {
+    "case": "million",
+    "pid": 4548,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.8857,
+        "cpu_seconds": 1.4219,
+        "peak_working_set_mb": 489.79,
+        "peak_private_mb": 1967.59,
+        "details": {
+          "rows": 1000000,
+          "columns": 12,
+          "csv_mb": 77.69,
+          "frame_mb": 177.28
+        }
+      },
+      {
+        "name": "Full quality analysis",
+        "status": "passed",
+        "seconds": 9.2801,
+        "cpu_seconds": 9.2188,
+        "peak_working_set_mb": 514.17,
+        "peak_private_mb": 1192.08,
+        "details": {
+          "findings": 3
+        }
+      },
+      {
+        "name": "Full column profile",
+        "status": "passed",
+        "seconds": 6.9896,
+        "cpu_seconds": 6.9531,
+        "peak_working_set_mb": 492.28,
+        "peak_private_mb": 1165.36,
+        "details": {
+          "rows": 1000000,
+          "columns": 12,
+          "missing_cells": 0
+        }
+      },
+      {
+        "name": "Create versioned dataset",
+        "status": "passed",
+        "seconds": 0.0325,
+        "cpu_seconds": 0.0312,
+        "peak_working_set_mb": 422.16,
+        "peak_private_mb": 1094.41
+      },
+      {
+        "name": "Full-width first/last table pages",
+        "status": "passed",
+        "seconds": 0.0446,
+        "cpu_seconds": 0.0469,
+        "peak_working_set_mb": 423.13,
+        "peak_private_mb": 1095.36,
+        "details": {
+          "first_page_rows": 100,
+          "last_page_rows": 100,
+          "all_columns": 12
+        }
+      },
+      {
+        "name": "Late outlier evidence",
+        "status": "passed",
+        "seconds": 0.0357,
+        "cpu_seconds": 0.0312,
+        "peak_working_set_mb": 421.51,
+        "peak_private_mb": 1093.27,
+        "details": {
+          "matching_rows": 1,
+          "active_row": 1000000,
+          "value": 200
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "bf946aeabf7167dd228f693c467ebaad11e03c97d587390b6323997e9080d68f"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  }
+]

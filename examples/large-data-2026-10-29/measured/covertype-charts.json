@@ -1,0 +1,105 @@
+{
+  "case": "covertype-charts",
+  "pid": 20848,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.308,
+      "cpu_seconds": 1.3906,
+      "peak_working_set_mb": 691.64,
+      "peak_private_mb": 2069.43,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "csv_mb": 75.17,
+        "frame_mb": 243.8
+      }
+    },
+    {
+      "name": "Chart histogram ",
+      "status": "passed",
+      "seconds": 0.3062,
+      "cpu_seconds": 0.2656,
+      "peak_working_set_mb": 542.4,
+      "peak_private_mb": 1247.47,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 40392,
+        "flagged_rows": 6552
+      }
+    },
+    {
+      "name": "Chart scatter ",
+      "status": "passed",
+      "seconds": 1.5978,
+      "cpu_seconds": 1.5781,
+      "peak_working_set_mb": 549.27,
+      "peak_private_mb": 1253.23,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 789293,
+        "flagged_rows": 11534
+      }
+    },
+    {
+      "name": "Chart box ",
+      "status": "passed",
+      "seconds": 0.9534,
+      "cpu_seconds": 0.5469,
+      "peak_working_set_mb": 562.67,
+      "peak_private_mb": 1261.19,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 1000756,
+        "flagged_rows": 6552
+      }
+    },
+    {
+      "name": "Chart bar ",
+      "status": "passed",
+      "seconds": 0.2692,
+      "cpu_seconds": 0.25,
+      "peak_working_set_mb": 600.18,
+      "peak_private_mb": 1373.95,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 36298,
+        "flagged_rows": 0
+      }
+    },
+    {
+      "name": "Chart correlation pearson",
+      "status": "passed",
+      "seconds": 0.8809,
+      "cpu_seconds": 0.8281,
+      "peak_working_set_mb": 589.92,
+      "peak_private_mb": 1288.04,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 113664,
+        "flagged_rows": 46344
+      }
+    },
+    {
+      "name": "Chart correlation spearman",
+      "status": "passed",
+      "seconds": 1.1689,
+      "cpu_seconds": 1.1562,
+      "peak_working_set_mb": 613.98,
+      "peak_private_mb": 1317.19,
+      "details": {
+        "active_rows": 250000,
+        "svg_bytes": 114745,
+        "flagged_rows": 46344
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

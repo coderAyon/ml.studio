@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "mlstudio\app.py", line 747, in main
+  File "mlstudio\audit_fix_smoke.py", line 89, in run
+  File "mlstudio\ui_smoke.py", line 31, in wait_for
+TimeoutError: Embedded UI condition timed out: Object.keys(window.appState.workflow.nodes).length===1

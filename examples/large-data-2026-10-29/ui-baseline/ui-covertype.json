@@ -1,0 +1,114 @@
+{
+  "case": "ui-covertype",
+  "pid": 18404,
+  "status": "failed",
+  "steps": [
+    {
+      "name": "Import full 581,012 \u00d7 55 through UI",
+      "status": "passed",
+      "seconds": 33.8524,
+      "cpu_seconds": 38.6562,
+      "peak_working_set_mb": 1579.23,
+      "peak_private_mb": 2529.88,
+      "details": {
+        "event_loop_max_gap_ms": 26186.3,
+        "event_loop_p95_gap_ms": 31.1,
+        "heartbeat_samples": 381,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Open full-width dataset page",
+      "status": "passed",
+      "seconds": 0.9294,
+      "cpu_seconds": 0.5156,
+      "peak_working_set_mb": 1053.79,
+      "peak_private_mb": 1738.34,
+      "details": {
+        "event_loop_max_gap_ms": 32.3,
+        "event_loop_p95_gap_ms": 31.3,
+        "heartbeat_samples": 47,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Last-page navigation",
+      "status": "passed",
+      "seconds": 0.7754,
+      "cpu_seconds": 0.375,
+      "peak_working_set_mb": 1491.73,
+      "peak_private_mb": 2226.91,
+      "details": {
+        "event_loop_max_gap_ms": 356.6,
+        "event_loop_p95_gap_ms": 32.0,
+        "heartbeat_samples": 22,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Sort all rows by elevation",
+      "status": "passed",
+      "seconds": 1.5122,
+      "cpu_seconds": 0.6562,
+      "peak_working_set_mb": 1523.25,
+      "peak_private_mb": 2245.43,
+      "details": {
+        "event_loop_max_gap_ms": 433.2,
+        "event_loop_p95_gap_ms": 31.2,
+        "heartbeat_samples": 56,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Search all columns over full dataset",
+      "status": "passed",
+      "seconds": 10.9223,
+      "cpu_seconds": 10.875,
+      "peak_working_set_mb": 1342.07,
+      "peak_private_mb": 2238.85,
+      "details": {
+        "event_loop_max_gap_ms": 10681.7,
+        "event_loop_p95_gap_ms": 31.4,
+        "heartbeat_samples": 14,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Reset search to complete dataset",
+      "status": "passed",
+      "seconds": 0.966,
+      "cpu_seconds": 0.1875,
+      "peak_working_set_mb": 1082.18,
+      "peak_private_mb": 1769.98,
+      "details": {
+        "event_loop_max_gap_ms": 65.1,
+        "event_loop_p95_gap_ms": 31.7,
+        "heartbeat_samples": 46,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Training size limit through UI",
+      "status": "failed",
+      "seconds": 14.0244,
+      "cpu_seconds": 14.0,
+      "peak_working_set_mb": 2083.94,
+      "peak_private_mb": 2778.08,
+      "error": "TimeoutError: Embedded UI JavaScript did not respond."
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded.",
+  "error": "Traceback (most recent call last):\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 63, in run\n    action('Training size limit through UI',\"cmd('simple_train',{target:'Cover_Type',task:'classification',algorithm:'Decision Tree'});true\",'!state.busy')\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 46, in action\n    return r.step(name,work)\n           ~~~~~~^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\benchmark_large_data.py\", line 87, in step\n    details = work()\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 38, in work\n    js(code);wait_for(window,condition,timeout=180)\n    ~~^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\packaging\\verify_large_data_ui.py\", line 26, in <lambda>\n    js=lambda code:evaluate(window,code)\n                   ~~~~~~~~^^^^^^^^^^^^^\n  File \"D:\\STUDY\\8th sem\\project\\ML Studio\\src\\mlstudio\\ui_smoke.py\", line 19, in evaluate\n    raise TimeoutError(\"Embedded UI JavaScript did not respond.\")\nTimeoutError: Embedded UI JavaScript did not respond.\n"
+}

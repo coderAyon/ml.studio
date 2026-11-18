@@ -15,6 +15,8 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from .training import ALGORITHMS, REGRESSION
 from .safety import safety_advice
 from .error_analysis import error_report
+from .jobs import checkpoint
+from .evaluation import class_coverage
 
 VARIANTS={"baseline":"Saved preparation plan", "mean":"Saved plan + mean filling", "unscaled":"Saved plan without scaling", "indicator":"Saved plan + missing flags"}
 
@@ -50,11 +52,15 @@ def pipeline_for(x, algorithm, variant, seed,preparation=None):
     return build_pipeline(x,algorithm,p,seed)
 
 
-def metric_values(y,pred,task):
+def metric_values(y,pred,task,labels=None,coverage_complete=True):
     if task=="regression":
         result={"MAE":float(mean_absolute_error(y,pred)),"RMSE":float(np.sqrt(mean_squared_error(y,pred))),"R2":float(r2_score(y,pred)) if len(y)>1 else None}
     else:
-        result={"Accuracy":float(accuracy_score(y,pred)),"Balanced accuracy":float(balanced_accuracy_score(y,pred)),"Macro F1":float(f1_score(y,pred,average="macro",zero_division=0)),"Weighted F1":float(f1_score(y,pred,average="weighted",zero_division=0))}
+        labels=np.unique(np.concatenate([np.asarray(y),np.asarray(pred)])) if labels is None else labels
+        result={"Accuracy":float(accuracy_score(y,pred)),
+                "Balanced accuracy":float(balanced_accuracy_score(y,pred)) if coverage_complete else None,
+                "Macro F1":float(f1_score(y,pred,labels=labels,average="macro",zero_division=0)) if coverage_complete else None,
+                "Weighted F1":float(f1_score(y,pred,labels=labels,average="weighted",zero_division=0))}
     return {k:v if v is None or np.isfinite(v) else None for k,v in result.items()}
 
 
@@ -146,7 +152,6 @@ class ResearchSession:
                 for tr,va in splitter.split(development,self.y.iloc[development]):folds.append((development[tr].tolist(),development[va].tolist()))
         for train,valid in folds:
             if not train or not valid:raise ValueError("A validation fold has no rows.")
-            if cfg.task=="classification" and self.y.iloc[train].nunique()<2:raise ValueError("A training fold has fewer than two classes. Review group/time design or obtain more data.")
         return development.tolist(),final.tolist(),folds
 
     @property
@@ -160,44 +165,67 @@ class ResearchSession:
 
     def _evaluate_cv(self,algorithm,variant,progress=None):
         self._check_candidate(algorithm)
-        scores=[];metrics=[];durations=[]
+        scores=[];metrics=[];durations=[];coverage_rows=[]
+        labels=np.unique(self.y) if self.config.task=="classification" else None
+        parameters=pipeline_for(self.x.iloc[:1],algorithm,variant,self.config.seed,self.preparation).named_steps['model'].get_params()
         for i,(tr,va) in enumerate(self.folds):
+            checkpoint()
             if progress:progress(f"{algorithm} / {VARIANTS[variant]} · fold {i+1}/{len(self.folds)}")
+            coverage=({"complete":True,"rows":[],"warning":""} if labels is None else
+                      class_coverage(labels,self.y.iloc[tr],self.y.iloc[va]))
+            if labels is not None and any(row['training']==0 for row in coverage['rows']):
+                values={"Accuracy":None,"Balanced accuracy":None,"Macro F1":None,"Weighted F1":None}
+                metrics.append(values);scores.append(None);coverage_rows.append(coverage);durations.append(0.)
+                continue
             pipeline=pipeline_for(self.x.iloc[tr],algorithm,variant,self.config.seed,self.preparation)
-            started=time.perf_counter();pipeline.fit(self.x.iloc[tr],self.y.iloc[tr]);pred=pipeline.predict(self.x.iloc[va]);durations.append(time.perf_counter()-started)
-            values=metric_values(self.y.iloc[va],pred,self.config.task);metrics.append(values);scores.append(values[self.metric])
-        return {"algorithm":algorithm,"variant":variant,"label":VARIANTS[variant],"scores":scores,"mean":float(np.mean(scores)),"std":float(np.std(scores,ddof=1)) if len(scores)>1 else 0.,"seconds":float(sum(durations)),"fold_metrics":metrics,"fold_ids":list(range(len(self.folds))),"parameters":pipeline.named_steps['model'].get_params(),"preparation":_variant_preparation(variant,self.preparation)}
+            parameters=pipeline.named_steps['model'].get_params()
+            started=time.perf_counter();pipeline.fit(self.x.iloc[tr],self.y.iloc[tr]);checkpoint();pred=pipeline.predict(self.x.iloc[va]);checkpoint();durations.append(time.perf_counter()-started)
+            coverage_rows.append(coverage)
+            values=metric_values(self.y.iloc[va],pred,self.config.task,labels,coverage["complete"]);metrics.append(values);scores.append(values[self.metric])
+        observed=[float(value) for value in scores if value is not None]
+        mean=float(np.mean(observed)) if observed else None
+        std=float(np.std(observed,ddof=1)) if len(observed)>1 else (0. if observed else None)
+        return {"algorithm":algorithm,"variant":variant,"label":VARIANTS[variant],"scores":scores,"mean":mean,"std":std,"scored_folds":len(observed),"fold_coverage":coverage_rows,"seconds":float(sum(durations)),"fold_metrics":metrics,"fold_ids":list(range(len(self.folds))),"parameters":parameters,"preparation":_variant_preparation(variant,self.preparation)}
 
     def _baseline(self):
-        scores=[]
+        scores=[];coverage_rows=[];labels=np.unique(self.y) if self.config.task=="classification" else None
         for tr,va in self.folds:
+            checkpoint()
             model=DummyClassifier(strategy="most_frequent") if self.config.task=="classification" else DummyRegressor(strategy="mean")
             model.fit(np.zeros((len(tr),1)),self.y.iloc[tr]);pred=model.predict(np.zeros((len(va),1)))
-            scores.append(metric_values(self.y.iloc[va],pred,self.config.task)[self.metric])
-        return {"name":"Majority-class baseline" if self.config.task=="classification" else "Training-mean baseline","scores":scores,"mean":float(np.mean(scores)),"std":float(np.std(scores,ddof=1))}
+            checkpoint()
+            coverage=({"complete":True,"rows":[],"warning":""} if labels is None else
+                      class_coverage(labels,self.y.iloc[tr],self.y.iloc[va]))
+            coverage_rows.append(coverage)
+            scores.append(metric_values(self.y.iloc[va],pred,self.config.task,labels,coverage["complete"])[self.metric])
+        observed=[float(value) for value in scores if value is not None]
+        return {"name":"Majority-class baseline" if self.config.task=="classification" else "Training-mean baseline","scores":scores,"mean":float(np.mean(observed)) if observed else None,"std":float(np.std(observed,ddof=1)) if len(observed)>1 else (0. if observed else None),"scored_folds":len(observed),"fold_coverage":coverage_rows}
 
     def compare(self,algorithms,progress=None):
         if self.final_used:raise ValueError("Final test was already inspected. Start a new independent study; do not select models against that test.")
         if not algorithms or len(set(algorithms))!=len(algorithms):raise ValueError("Choose at least one distinct algorithm.")
         models=[self._evaluate_cv(a,"baseline",progress) for a in algorithms]
         baseline=self._baseline();higher=self.config.task=="classification"
-        models.sort(key=lambda r:r["mean"],reverse=higher)
-        reference=np.array(models[0]["scores"])
+        models.sort(key=lambda r:(r["mean"] is not None, r["mean"] if higher else -r["mean"] if r["mean"] is not None else 0),reverse=True)
+        leader=next((row for row in models if row["mean"] is not None),None)
+        reference=leader["scores"] if leader else [None]*len(self.folds)
         for row in models:
-            delta=np.array(row["scores"])-reference
-            row["paired_difference_to_leader"]=delta.tolist();row["mean_difference_to_leader"]=float(delta.mean())
-            row["beats_baseline"]=row["mean"]>baseline["mean"] if higher else row["mean"]<baseline["mean"]
-        self.comparison={"models":models,"metric":self.metric,"higher_is_better":higher,"baseline":baseline,"fold_count":len(self.folds),"development_rows":len(self.development_positions),"reserved_final_rows":len(self.test_positions),"caution":"Mean ± sample SD describes observed fold variation, not a confidence interval. Repeated folds share data and are not independent. Close scores and differences are exploratory; no statistical significance or universal winner is claimed.","protocol":self.config.protocol}
+            delta=[(value-reference[i]) if value is not None and reference[i] is not None else None for i,value in enumerate(row["scores"])]
+            observed=[value for value in delta if value is not None]
+            row["paired_difference_to_leader"]=delta;row["mean_difference_to_leader"]=float(np.mean(observed)) if observed else None
+            row["beats_baseline"]=(row["mean"]>baseline["mean"] if higher else row["mean"]<baseline["mean"]) if row["mean"] is not None and baseline["mean"] is not None else None
+        self.comparison={"models":models,"metric":self.metric,"higher_is_better":higher,"baseline":baseline,"fold_count":len(self.folds),"scored_folds":max((r["scored_folds"] for r in models),default=0),"fold_coverage":models[0]["fold_coverage"] if models else [],"development_rows":len(self.development_positions),"reserved_final_rows":len(self.test_positions),"caution":"Mean ± sample SD describes observed fold variation, not a confidence interval. A fold without every target class in both training and validation is excluded from macro F1 and balanced accuracy; its score is shown as unavailable. Repeated folds share data and are not independent. Close scores and differences are exploratory; no statistical significance or universal winner is claimed.","protocol":self.config.protocol}
         self.run_log.append({"kind":"comparison","algorithms":list(algorithms)})
         return self.comparison
 
     def impact(self,algorithm,progress=None):
         if self.final_used:raise ValueError("Final test was already inspected; do not tune preprocessing against it.")
         variants=[self._evaluate_cv(algorithm,v,progress) for v in VARIANTS]
-        reference=np.array(variants[0]["scores"])
+        reference=variants[0]["scores"]
         for row in variants:
-            differences=np.array(row["scores"])-reference
-            row["paired_differences"]=differences.tolist();row["mean_difference"]=float(differences.mean())
+            differences=[(value-reference[i]) if value is not None and reference[i] is not None else None for i,value in enumerate(row["scores"])]
+            observed=[value for value in differences if value is not None]
+            row["paired_differences"]=differences;row["mean_difference"]=float(np.mean(observed)) if observed else None
         self.impact_result={"algorithm":algorithm,"metric":self.metric,"higher_is_better":self.config.task=="classification","variants":variants,"caution":"Every variant uses identical development folds. Differences are observed associations under these settings, not proof of a general causal benefit. Categorical encoding is held fixed; only numeric imputation/scaling/indicators change. No numeric features or no missing values can make variants identical."}
         self.run_log.append({"kind":"impact","algorithm":algorithm})
         return self.impact_result
@@ -207,14 +235,19 @@ class ResearchSession:
         self._check_candidate(algorithm)
         self.final_used=True  # lock on first attempt, including failed fitting
         pipeline=pipeline_for(self.x.iloc[self.development_positions],algorithm,variant,self.config.seed,self.preparation)
-        started=time.perf_counter();pipeline.fit(self.x.iloc[self.development_positions],self.y.iloc[self.development_positions]);pred=pipeline.predict(self.x.iloc[self.test_positions])
+        started=time.perf_counter();pipeline.fit(self.x.iloc[self.development_positions],self.y.iloc[self.development_positions]);checkpoint();pred=pipeline.predict(self.x.iloc[self.test_positions])
         actual=self.y.iloc[self.test_positions]
-        result={"algorithm":algorithm,"variant":variant,"metrics":metric_values(actual,pred,self.config.task),"seconds":time.perf_counter()-started,"predictions":[v.item() if isinstance(v,np.generic) else v for v in pred],"positions":self.test_positions,"errors":error_report(self.frame[self.features],self.test_positions,actual,pred,self.config.task),"caution":"Final test inspected once. Subsequent decisions informed by these outcomes require a new external final dataset. Restarting a session does not make the same data independent."}
+        coverage=class_coverage(np.unique(self.y),self.y.iloc[self.development_positions],actual) if self.config.task=="classification" else None
+        checkpoint()
+        result={"algorithm":algorithm,"variant":variant,"metrics":metric_values(actual,pred,self.config.task,coverage_complete=coverage["complete"] if coverage is not None else True),"seconds":time.perf_counter()-started,"predictions":[v.item() if isinstance(v,np.generic) else v for v in pred],"positions":self.test_positions,"errors":error_report(self.frame[self.features],self.test_positions,actual,pred,self.config.task),"caution":"Final test inspected once. Subsequent decisions informed by these outcomes require a new external final dataset. Restarting a session does not make the same data independent."}
         if self.config.task=="classification":
-            labels=np.unique(np.concatenate([pipeline.named_steps["model"].classes_,np.asarray(actual)]))
+            labels=np.unique(self.y)
+            result["class_coverage"]=coverage
+            if not coverage["complete"]:
+                result["metrics"].update({"Macro F1":None,"Balanced accuracy":None})
             result["class_labels"]=[str(v) for v in labels]
             result["confusion_matrix"]=confusion_matrix(actual,pred,labels=labels).tolist()
-            result["per_class"]=classification_report(actual,pred,output_dict=True,zero_division=0)
+            result["per_class"]=classification_report(actual,pred,labels=labels,output_dict=True,zero_division=0)
         self.final_result=result;self.final_pipeline=pipeline
         self.run_log.append({"kind":"final","algorithm":algorithm,"variant":variant})
         return result

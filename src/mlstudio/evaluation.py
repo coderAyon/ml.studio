@@ -10,6 +10,21 @@ def scalar(value):
     return value if isinstance(value,(str,int,float,bool)) else str(value)
 
 
+def class_coverage(labels, training, evaluation):
+    """Count support for every outcome in the declared evaluation scope."""
+    training_counts = pd.Series(training).value_counts()
+    evaluation_counts = pd.Series(evaluation).value_counts()
+    rows = [{'label': str(label), 'training': int(training_counts.get(label, 0)),
+             'evaluation': int(evaluation_counts.get(label, 0))} for label in labels]
+    complete = all(row['training'] > 0 and row['evaluation'] > 0 for row in rows)
+    warnings = []
+    if not complete:
+        warnings.append('Some classes have no evaluation records. Macro F1 and balanced accuracy are unavailable. Accuracy describes the classes observed in this split.')
+    if any(row['training'] == 0 for row in rows):
+        warnings.append('Some classes have no training records. The model could not learn those classes in this split.')
+    return {'rows': rows, 'complete': complete, 'warning': ' '.join(warnings)}
+
+
 def holdout_details(frame,features,positions,actual,predicted,pipeline,baseline,regression):
     actual=np.asarray(actual);predicted=np.asarray(predicted)
     errors=np.abs(actual.astype(float)-predicted.astype(float)) if regression else actual!=predicted

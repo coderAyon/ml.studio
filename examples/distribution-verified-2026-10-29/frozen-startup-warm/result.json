@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "frozen": true,
+  "runtime": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\MLStudio.exe",
+  "startup_seconds": 5.7,
+  "splash_frames": 189,
+  "splash_closed_before_reveal": true,
+  "second_launch_activated_same_process": true,
+  "python_removed_from_path": true,
+  "bundled_module_paths": {
+    "mlstudio": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\_internal\\mlstudio\\__init__.py",
+    "numpy": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\_internal\\numpy\\__init__.py",
+    "pandas": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\_internal\\pandas\\__init__.py",
+    "sklearn": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\_internal\\sklearn\\__init__.py",
+    "PySide6": "C:\\Users\\RYZEN\\AppData\\Local\\Temp\\ML Studio Candidate QA k90p3d2i\\ML Studio\\_internal\\PySide6\\__init__.py"
+  },
+  "scope": "Build-machine relocated runtime with sanitized PATH; not clean-machine or physical-disconnection acceptance."
+}

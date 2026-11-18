@@ -1,0 +1,106 @@
+{
+  "case": "covertype-full",
+  "pid": 3496,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.2861,
+      "cpu_seconds": 1.2812,
+      "peak_working_set_mb": 737.54,
+      "peak_private_mb": 2079.66,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "csv_mb": 75.17,
+        "frame_mb": 243.8
+      }
+    },
+    {
+      "name": "Full quality analysis",
+      "status": "passed",
+      "seconds": 4.7982,
+      "cpu_seconds": 4.8594,
+      "peak_working_set_mb": 724.3,
+      "peak_private_mb": 1398.21,
+      "details": {
+        "findings": 94
+      }
+    },
+    {
+      "name": "Full column profile",
+      "status": "passed",
+      "seconds": 8.9267,
+      "cpu_seconds": 8.9375,
+      "peak_working_set_mb": 719.68,
+      "peak_private_mb": 1397.16,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "missing_cells": 0
+      }
+    },
+    {
+      "name": "Create versioned dataset",
+      "status": "passed",
+      "seconds": 0.0437,
+      "cpu_seconds": 0.0469,
+      "peak_working_set_mb": 681.33,
+      "peak_private_mb": 1354.21
+    },
+    {
+      "name": "Full-width first/last table pages",
+      "status": "passed",
+      "seconds": 0.0569,
+      "cpu_seconds": 0.0469,
+      "peak_working_set_mb": 681.38,
+      "peak_private_mb": 1354.26,
+      "details": {
+        "first_page_rows": 100,
+        "last_page_rows": 100,
+        "all_columns": 55
+      }
+    },
+    {
+      "name": "Cleaning preview",
+      "status": "passed",
+      "seconds": 1.6072,
+      "cpu_seconds": 1.6094,
+      "peak_working_set_mb": 1086.09,
+      "peak_private_mb": 1761.58,
+      "details": {
+        "before_rows": 581012,
+        "after_rows": 283301,
+        "before_columns": 55,
+        "after_columns": 55,
+        "affected_rows": 297711,
+        "changed_cells": 0,
+        "removed_rows": 297711,
+        "removed_columns": 0,
+        "before_missing": 0,
+        "after_missing": 0,
+        "before_duplicates": 0,
+        "after_duplicates": 0
+      }
+    },
+    {
+      "name": "Apply / Undo / Redo",
+      "status": "passed",
+      "seconds": 0.5484,
+      "cpu_seconds": 0.5469,
+      "peak_working_set_mb": 1197.71,
+      "peak_private_mb": 1970.02,
+      "details": {
+        "retained_rows": 283301,
+        "undo_redo": true
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

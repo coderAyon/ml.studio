@@ -4,6 +4,13 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 if __name__ == "__main__":
     try:
+        # Frozen builds re-enter this executable for the notebook child process.
+        # Dispatch before splash/bootstrap so the kernel has no Qt window.
+        if sys.argv[1:2] == ["--notebook-kernel"]:
+            from mlstudio.notebook_kernel import main as run_notebook_kernel
+            raise SystemExit(run_notebook_kernel(sys.argv[2:]))
+        from mlstudio.startup import run_helper
+        if run_helper(sys.argv[1:]):raise SystemExit(0)
         if not any(arg.endswith('smoke') or arg=='--contest-audit' for arg in sys.argv[1:]):
             from mlstudio.startup import bootstrap
             if bootstrap(Path(__file__).parent) is None:raise SystemExit(0)

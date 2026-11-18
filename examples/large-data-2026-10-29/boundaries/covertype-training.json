@@ -1,0 +1,81 @@
+{
+  "case": "covertype-training",
+  "pid": 21432,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "CSV import",
+      "status": "passed",
+      "seconds": 0.3105,
+      "cpu_seconds": 1.3906,
+      "peak_working_set_mb": 738.45,
+      "peak_private_mb": 2079.09,
+      "details": {
+        "rows": 581012,
+        "columns": 55,
+        "csv_mb": 75.17,
+        "frame_mb": 243.8
+      }
+    },
+    {
+      "name": "Train + held-out test + predict: Decision Tree",
+      "status": "passed",
+      "seconds": 0.4418,
+      "cpu_seconds": 0.4531,
+      "peak_working_set_mb": 721.51,
+      "peak_private_mb": 1401.16,
+      "details": {
+        "input_rows": 20000,
+        "training_rows": 15000,
+        "heldout_rows": 5000,
+        "algorithm": "Decision Tree",
+        "accuracy": 0.7704,
+        "scope": "Stratified random sample from full Covertype; runtime/correctness check, not a final benchmark or spatial validation."
+      }
+    },
+    {
+      "name": "Train + held-out test + predict: Random Forest",
+      "status": "passed",
+      "seconds": 1.4691,
+      "cpu_seconds": 1.4688,
+      "peak_working_set_mb": 727.95,
+      "peak_private_mb": 1401.5,
+      "details": {
+        "input_rows": 20000,
+        "training_rows": 15000,
+        "heldout_rows": 5000,
+        "algorithm": "Random Forest",
+        "accuracy": 0.796,
+        "scope": "Stratified random sample from full Covertype; runtime/correctness check, not a final benchmark or spatial validation."
+      }
+    },
+    {
+      "name": "Train + held-out test + predict: Logistic Regression",
+      "status": "passed",
+      "seconds": 0.8972,
+      "cpu_seconds": 2.9844,
+      "peak_working_set_mb": 726.34,
+      "peak_private_mb": 1452.12,
+      "warnings": [
+        {
+          "category": "ConvergenceWarning",
+          "message": "lbfgs failed to converge after 100 iteration(s) (status=1):\nSTOP: TOTAL NO. OF ITERATIONS REACHED LIMIT\n\nIncrease the number of iterations to improve the convergence (max_iter=100).\nYou might also want to scale the data as shown in:\n    https://scikit-learn.org/stable/modules/preprocessing.html\nPlease also refer to the documentation for alternative solver options:\n    https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression"
+        }
+      ],
+      "details": {
+        "input_rows": 20000,
+        "training_rows": 15000,
+        "heldout_rows": 5000,
+        "algorithm": "Logistic Regression",
+        "accuracy": 0.7226,
+        "scope": "Stratified random sample from full Covertype; runtime/correctness check, not a final benchmark or spatial validation."
+      }
+    },
+    {
+      "name": "Source preservation",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

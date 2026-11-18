@@ -1,0 +1,134 @@
+{
+  "case": "ui-covertype",
+  "pid": 4156,
+  "status": "passed",
+  "steps": [
+    {
+      "name": "Import full 581,012 \u00d7 55 through UI",
+      "status": "passed",
+      "seconds": 22.8366,
+      "cpu_seconds": 34.3125,
+      "peak_working_set_mb": 1313.79,
+      "peak_private_mb": 2365.39,
+      "details": {
+        "event_loop_max_gap_ms": 686.1,
+        "event_loop_p95_gap_ms": 27.2,
+        "heartbeat_samples": 1101,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Open full-width dataset page",
+      "status": "passed",
+      "seconds": 1.3085,
+      "cpu_seconds": 0.3281,
+      "peak_working_set_mb": 1060.96,
+      "peak_private_mb": 1743.27,
+      "details": {
+        "event_loop_max_gap_ms": 20.9,
+        "event_loop_p95_gap_ms": 20.7,
+        "heartbeat_samples": 66,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Last-page navigation",
+      "status": "passed",
+      "seconds": 0.7131,
+      "cpu_seconds": 0.3438,
+      "peak_working_set_mb": 1305.72,
+      "peak_private_mb": 2003.08,
+      "details": {
+        "event_loop_max_gap_ms": 78.3,
+        "event_loop_p95_gap_ms": 21.2,
+        "heartbeat_samples": 33,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Sort all rows by elevation",
+      "status": "passed",
+      "seconds": 2.4411,
+      "cpu_seconds": 0.7344,
+      "peak_working_set_mb": 1522.44,
+      "peak_private_mb": 2250.05,
+      "details": {
+        "event_loop_max_gap_ms": 107.2,
+        "event_loop_p95_gap_ms": 20.9,
+        "heartbeat_samples": 119,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Search all columns over full dataset",
+      "status": "passed",
+      "seconds": 11.6141,
+      "cpu_seconds": 14.4062,
+      "peak_working_set_mb": 1458.8,
+      "peak_private_mb": 2255.31,
+      "details": {
+        "event_loop_max_gap_ms": 252.1,
+        "event_loop_p95_gap_ms": 79.9,
+        "heartbeat_samples": 395,
+        "gaps_over_200ms": 1,
+        "responsiveness_budget_ms": 200,
+        "budget_met": false
+      }
+    },
+    {
+      "name": "Reset search to complete dataset",
+      "status": "passed",
+      "seconds": 0.8904,
+      "cpu_seconds": 0.0781,
+      "peak_working_set_mb": 1304.82,
+      "peak_private_mb": 2021.76,
+      "details": {
+        "event_loop_max_gap_ms": 20.8,
+        "event_loop_p95_gap_ms": 20.7,
+        "heartbeat_samples": 45,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Training size limit through UI",
+      "status": "passed",
+      "seconds": 0.9924,
+      "cpu_seconds": 0.1875,
+      "peak_working_set_mb": 1314.11,
+      "peak_private_mb": 2032.66,
+      "details": {
+        "event_loop_max_gap_ms": 21.0,
+        "event_loop_p95_gap_ms": 20.7,
+        "heartbeat_samples": 50,
+        "gaps_over_200ms": 0,
+        "responsiveness_budget_ms": 200,
+        "budget_met": true
+      }
+    },
+    {
+      "name": "Data integrity",
+      "status": "passed",
+      "rows": 581012,
+      "columns": 55,
+      "last_page_positions_verified": true,
+      "source_sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+    },
+    {
+      "name": "Source integrity after UI acceptance",
+      "status": "passed",
+      "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6",
+      "preserved": true
+    }
+  ],
+  "memory_scope": "Main worker process; Qt renderer children excluded."
+}

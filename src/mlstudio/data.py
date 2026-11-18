@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import csv
 from uuid import uuid4
+import numpy as np
 import pandas as pd
 
 
@@ -110,10 +111,75 @@ class DatasetVersions:
         self._revision_ids = [uuid4().hex]
         self.index = 0
         self.log: list[dict] = []
+        self._description = None
+        self._outlier_mask_cache = None
+        self._outlier_count_cache = None
+        self._guidance = None
+
+    @property
+    def row_count(self):
+        return len(self.versions[self.index])
+
+    @property
+    def column_count(self):
+        return len(self.versions[self.index].columns)
+
+    def describe(self):
+        """Exact metadata, shared by views; never expose mutable cached evidence."""
+        from .analyzer import profile
+        from copy import deepcopy
+        if self._description is None or self._description[0] != self.revision_id:
+            masks={}
+            description=profile(self.versions[self.index],_outlier_masks=masks)
+            self._description = (self.revision_id, description)
+            self._outlier_mask_cache=(self.revision_id,masks)
+            combined=np.zeros(len(self.versions[self.index]),dtype=bool)
+            for mask in masks.values():
+                np.logical_or(combined,mask,out=combined)
+            cells=sum(field['outliers']['outlier_count'] for field in description['fields']
+                if field.get('outliers',{}).get('outlier_count') is not None)
+            self._outlier_count_cache=(self.revision_id,int(combined.sum()),int(cells))
+        return deepcopy(self._description[1])
+
+    def outlier_masks(self):
+        """Return cached positional IQR masks for the active revision.
+
+        Arrays are read-only by contract and shared with the profile calculation;
+        UI consumers should inspect them without mutation.
+        """
+        revision=self.revision_id
+        if self._outlier_mask_cache is None or self._outlier_mask_cache[0]!=revision:
+            self.describe()
+        return dict(self._outlier_mask_cache[1])
+
+    def outlier_counts(self):
+        """Return the profile's cached union-row and per-cell IQR counts."""
+        revision=self.revision_id
+        if self._outlier_count_cache is None or self._outlier_count_cache[0]!=revision:
+            self.describe()
+        return self._outlier_count_cache[1:]
+
+    def guidance(self,target,task):
+        from .guidance import preprocessing_plan
+        from copy import deepcopy
+        key=(self.revision_id,target,task)
+        if self._guidance is None or self._guidance[0]!=key:
+            self._guidance=(key,preprocessing_plan(self.versions[self.index],target,task,summary=self.describe()))
+        return deepcopy(self._guidance[1])
 
     @property
     def current(self):
         return self.versions[self.index].copy(deep=True)
+
+    @property
+    def current_view(self):
+        """Internal read-only view of the active immutable-by-convention version.
+
+        UI readers can use this to avoid materializing another full DataFrame.
+        Callers must not mutate it; use ``current`` when an owned, mutable copy
+        is needed. Version-changing operations always create a new DataFrame.
+        """
+        return self.versions[self.index]
 
     @property
     def revision_id(self):

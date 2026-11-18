@@ -1,6 +1,24 @@
 """Offline, explicit single-table BI. Descriptive results never modify source data."""
 import numpy as np
 import pandas as pd
+from decimal import Decimal, InvalidOperation
+import operator
+
+
+def _numeric_filter(series, op, value):
+    if pd.api.types.is_integer_dtype(series):
+        try:
+            boundary = Decimal(int(value)) if isinstance(value, bool) else Decimal(str(value))
+        except InvalidOperation as exc:
+            raise ValueError('Enter a numeric filter value.') from exc
+        if not boundary.is_finite():
+            raise ValueError('Use a finite filter value.')
+        compare = getattr(operator, op)
+        return series.map(lambda item: False if pd.isna(item) else compare(int(item), boundary))
+    boundary = float(value)
+    if not np.isfinite(boundary):
+        raise ValueError('Use a finite filter value.')
+    return getattr(series, op)(boundary) & series.notna()
 
 AGGREGATES={'count','sum','mean','median','min','max','distinct'}
 GRAINS={'day':'D','week':'W-SUN','month':'M','quarter':'Q','year':'Y'}
@@ -80,17 +98,11 @@ def analyze_business(frame, config):
             if not isinstance(v,(str,int,float,bool)) or (isinstance(v,float) and not np.isfinite(v)):raise ValueError('Use a finite scalar filter value.')
             if op=='contains':m=s.astype('string').str.contains(str(v),regex=False,case=False,na=False)
             elif numeric(col):
-                try:v=float(v)
-                except (TypeError,ValueError) as exc:raise ValueError('Numeric equality needs a number.') from exc
-                if not np.isfinite(v):raise ValueError('Use a finite filter value.')
-                m=s.eq(v) if op=='eq' else s.ne(v)&s.notna()
+                m=_numeric_filter(s,op,v)
             else:m=s.astype('string').eq(str(v)) if op=='eq' else s.astype('string').ne(str(v))&s.notna()
         elif op in {'gt','ge','lt','le'}:
             if not numeric(col):raise ValueError('Numeric range filters need a numeric column.')
-            try:v=float(v)
-            except (TypeError,ValueError) as exc:raise ValueError('Enter a numeric filter value.') from exc
-            if not np.isfinite(v):raise ValueError('Use a finite filter value.')
-            m=getattr(s,op)(v)&np.isfinite(s)
+            m=_numeric_filter(s,op,v)&np.isfinite(s)
         else:raise ValueError('Choose a supported filter operator.')
         mask &= m.fillna(False).to_numpy(dtype=bool)
     dates=None
@@ -113,7 +125,7 @@ def analyze_business(frame, config):
     metric={'column':measure,'aggregate':method,'value':value,'finite_rows':int(finite.sum()),
             'missing_rows':int(f[measure].isna().sum()) if measure else 0,
             'infinite_rows':int(f[measure].isin([np.inf,-np.inf]).sum()) if numeric(measure) else 0}
-    segments=None; pivot=None; trend=None; finance=None
+    segments=None; pivot=None; trend=None; finance=None; drivers=None
     if cfg['dimension']:
         labels=_label_series(f[cfg['dimension']]);groups=f.groupby(labels,observed=True,sort=False)
         if groups.ngroups>500:raise ValueError('Choose a segment field with at most 500 groups; identifiers usually are unsuitable.')
@@ -151,6 +163,7 @@ def analyze_business(frame, config):
                'change_percent':_percent(current,previous),'current_period':rows[-1][0] if rows else None,
                'previous_period':rows[-2][0] if len(rows)>=2 else None,
                'note':'UTC calendar buckets. Only observed periods appear; gaps are not treated as zero. Latest/previous observed buckets may be partial. This is descriptive change, not a forecast.'}
+        drivers=change_drivers(f,periods,cfg,rows)
     if cfg['cost']:
         a,b=clean_numeric(f[measure]).astype('float64'),clean_numeric(f[cfg['cost']]).astype('float64');paired=a.notna()&b.notna()
         revenue=number(a[paired].sum()) if paired.any() else None
@@ -162,16 +175,38 @@ def analyze_business(frame, config):
     target=cfg['target'];scenario=number(value*(1+cfg['scenario_percent']/100)) if value is not None else None
     detail={'columns':['Active row',*list(frame.columns[:30])],
             'data':[[int(pos)+1,*[_scalar(v) for v in frame.iloc[pos,:30]]] for pos in positions[:200]]}
-    return {'config':cfg,'total_rows':len(frame),'filtered_rows':len(f),'metric':metric,'segments':segments,'pivot':pivot,'trend':trend,'finance':finance,
+    return {'config':cfg,'total_rows':len(frame),'filtered_rows':len(f),'metric':metric,'segments':segments,'pivot':pivot,'trend':trend,'finance':finance,'drivers':drivers,
             'distinct_customers':int(f[cfg['customer']].nunique()) if cfg['customer'] else None,
             'target':{'value':target,'gap':number(value-target) if value is not None and target is not None else None,
                       'attainment_percent':number(value/target*100) if value is not None and target is not None and target>0 else None},
             'scenario':{'percent':cfg['scenario_percent'],'value':scenario,'note':'Arithmetic sensitivity only: the selected metric changes by the entered percentage. Not a prediction or causal estimate.'},
-            'quality':{'missing_cells':int(f.isna().sum().sum()),'duplicate_extras':int(f.duplicated().sum())},
+            'quality':{'missing_cells':int(f.isna().sum().sum()),'duplicate_extras':int(f.duplicated().sum()),'measure_coverage_percent':number(finite.mean()*100)},
             'detail':detail,'_positions':positions.tolist(),
             'notes':['All measures respect the current AND/date filters. Original records are unchanged.',
                      'Sum/mean/min/max/median exclude missing and infinite measurements; all-missing results stay undefined.',
                      'Drill-down preview shows up to 200 rows and 30 columns; filtered-data export retains every selected row and column.']}
+
+
+def change_drivers(frame,periods,cfg,period_rows):
+    if not cfg['dimension'] or len(period_rows)<2 or cfg['aggregate'] not in {'sum','count'}:
+        return {'status':'configure','note':'Select a segment field, date field, Sum or Count and at least two observed periods to explain changes.'}
+    previous,current=period_rows[-2][0],period_rows[-1][0]
+    groups=[]
+    labels=_label_series(frame[cfg['dimension']])
+    for period in (previous,current):
+        positions=np.flatnonzero(periods.astype('string').eq(period).fillna(False).to_numpy())
+        part=frame.iloc[positions]
+        groups.append({str(k):aggregate(g,cfg['measure'],cfg['aggregate']) for k,g in part.groupby(labels.iloc[positions],observed=True,sort=False)})
+    a,b=groups;rows=[]
+    for label in dict.fromkeys([*a,*b]):
+        x,y=a.get(label,0.),b.get(label,0.)
+        rows.append([label,x,y,number(y-x) if x is not None and y is not None else None])
+    rows.sort(key=lambda r:abs(r[-1]) if r[-1] is not None else -1,reverse=True)
+    net=number(sum(r[-1] for r in rows)) if all(r[-1] is not None for r in rows) else None
+    return {'status':'ready','previous_period':previous,'current_period':current,'net_change':net,
+            'total_groups':len(rows),'shown':min(30,len(rows)),
+            'table':{'columns':[cfg['dimension'],'Previous','Current','Change'],'data':rows[:30]},
+            'note':'Contributions explain arithmetic change, not its cause. Absent groups contribute zero; present groups with all missing measurements remain undefined. Net includes every group; the table shows at most 30. Observed buckets can be nonadjacent or partial.'}
 
 
 def _scalar(value):

@@ -1,6 +1,7 @@
 """Deterministic evidence-based quality findings; never modifies data."""
 from dataclasses import asdict, dataclass, field
 import pandas as pd
+from .jobs import checkpoint
 import numpy as np
 from .quality_rules import label_masks
 
@@ -38,6 +39,7 @@ def analyze(frame: pd.DataFrame) -> list[Issue]:
     if n < 100:
         add("Small dataset", "Medium", "Recommendation", [], n, "Row count < 100", "Validation estimates may have high variance.", "Use appropriate cross-validation and report uncertainty.", "Too many folds can leave insufficient class samples.")
     for column in frame:
+        checkpoint()
         s = frame[column]
         missing = int(s.isna().sum())
         if missing:
@@ -82,9 +84,10 @@ def analyze(frame: pd.DataFrame) -> list[Issue]:
     return issues
 
 
-def profile(frame: pd.DataFrame) -> dict:
+def profile(frame: pd.DataFrame, _outlier_masks=None) -> dict:
     fields = []
     for c in frame:
+        checkpoint()
         s = frame[c]
         present = int(s.notna().sum())
         item = {"name": c, "type": str(s.dtype), "missing": int(s.isna().sum()), "unique": int(s.nunique()), "missing_percent": float(s.isna().mean()*100) if len(s) else 0.,
@@ -102,9 +105,12 @@ def profile(frame: pd.DataFrame) -> dict:
             try:mask,bounds=iqr_evidence(frame,c)
             except ValueError as exc:
                 mask=np.zeros(len(frame),dtype=bool);bounds={'outlier_count':None,'error':str(exc)}
+            if _outlier_masks is not None and bounds.get('outlier_count') is not None:
+                _outlier_masks[c]=mask
             item['outliers']=bounds
             positions=np.flatnonzero(mask);median=finite.median()
-            ranked=sorted(positions,key=lambda i:abs(float(finite.iloc[i])-float(median)),reverse=True)[:3]
+            distances=np.abs(finite.iloc[positions].to_numpy(dtype=float,na_value=np.nan)-float(median)) if len(positions) else np.array([])
+            ranked=positions[np.argsort(-distances,kind='stable')[:3]]
             item['outlier_examples']=[{'row':int(i)+1,'value':_json_value(s.iloc[i])} for i in ranked]
         item["top_values"] = [{"value": str(k), "count": int(v), "percent": float(v/max(1,len(s))*100)} for k,v in s.value_counts().head(8).items()]
         fields.append(item)
@@ -112,5 +118,5 @@ def profile(frame: pd.DataFrame) -> dict:
     return {"rows": len(frame), "columns": len(frame.columns), "bytes": int(frame.memory_usage(deep=True).sum()), "fields": fields,
             "total_cells": int(frame.size), "rows_with_missing": missing_rows,
             "complete_rows": len(frame)-missing_rows, "empty_rows": int(frame.isna().all(axis=1).sum()),
-            "duplicate_members": int(frame.duplicated(keep=False).sum()),
+            "duplicate_members": int(frame.duplicated(keep=False).sum()), "duplicate_rows":int(frame.duplicated().sum()),
             "constant_columns": sum(f['unique']==1 for f in fields), "empty_columns": sum(f['present']==0 for f in fields)}

@@ -233,7 +233,7 @@ def _equal_cells(before, after):
     return equal
 
 
-def preview_change(frame, operation, column="", value=""):
+def preview_change(frame, operation, column="", value="", target="", task="classification"):
     """JSON-safe affected-row before/after preview, with an operations replay record."""
     proposed = apply_operation(frame, operation, column, value)
     columns = [] if operation == "Remove duplicates" or not column else [column]
@@ -282,7 +282,10 @@ def preview_change(frame, operation, column="", value=""):
         "Whole-data imputation is exploratory. Undo it before evaluation; model pipelines fit imputation within training splits."
         if operation == "Fill missing" else "Review these changes and column meaning before applying. The original CSV is preserved."
     )
-    return {"operation": {"operation": operation, "columns": columns, "value": value},
+    receipt = cleaning_receipt(frame, proposed, summary, column, operation)
+    after_target = value.strip() if operation == 'Rename column' and target == column else target
+    receipt['target_shift'] = target_shift(frame, proposed, target, task, after_target)
+    return {"receipt": receipt, "operation": {"operation": operation, "columns": columns, "value": value},
             "operations": [{"operation": operation, "columns": columns, "value": value}],
             "column": column, "before": _preview(frame, affected, columns),
             "after": _preview(proposed, after_positions, preferred_after), "summary": summary,
@@ -292,3 +295,69 @@ def preview_change(frame, operation, column="", value=""):
             "caution": caution, "exploratory": operation in EXPLORATORY_OPERATIONS,
             "note": "Preview only; no data has changed. At most 30 rows and 20 columns are displayed. "
                 "IQR after-counts use the original fences; refreshing analysis recomputes fences and may flag different values."}
+
+
+def cleaning_receipt(before, after, summary, column, operation):
+    """Measured tradeoffs, never a quality score or a model-performance claim."""
+    warnings = []
+    introduced = max(0, summary['after_duplicates'] - summary['before_duplicates'])
+    if introduced:
+        warnings.append(f'{introduced} additional duplicate rows appear after this change. Review before applying.')
+    if summary['removed_rows']:
+        warnings.append(f"{summary['removed_rows']} rows will be removed. Missing counts can improve simply because data was discarded.")
+    fields = []
+    if column in before.columns:
+        renamed = operation == 'Rename column'
+        destination = next((c for c in after.columns if c not in before.columns), None) if renamed else column
+        if destination in after.columns:
+            first, last = int(before[column].nunique(dropna=True)), int(after[destination].nunique(dropna=True))
+            fields.append({'column': str(column), 'after_column': str(destination),
+                           'distinct_before': first, 'distinct_after': last})
+            if last < first:
+                warnings.append(f'{column}: distinct values decrease from {first} to {last}. Check that this loss of detail is intended.')
+    learned = operation in EXPLORATORY_OPERATIONS
+    if learned:
+        warnings.append('This whole-data change is exploratory. Undo before evaluation and use training-fold preprocessing instead.')
+    return {'schema_version': 1, 'status': 'preview_only', 'operation': operation,
+            'rows_retained_percent': round(100 * len(after) / len(before), 2) if len(before) else None,
+            'missing_cells_delta': summary['after_missing'] - summary['before_missing'],
+            'duplicate_rows_delta': summary['after_duplicates'] - summary['before_duplicates'],
+            'additional_duplicates': introduced, 'removed_rows': summary['removed_rows'],
+            'removed_columns': summary['removed_columns'], 'column_evidence': fields,
+            'requires_training_fold_fit': learned, 'warnings': warnings,
+            'interpretation': 'Measured data changes only. Fewer missing values or fewer outliers do not establish better predictions. No model was fitted.',
+            'scope': 'Current exploratory cleaning preview; distinct-value evidence covers the selected column only. No data has been applied.'}
+
+
+def target_shift(before, after, target, task='classification', after_target=None):
+    """An explicit selected outcome only; never guess label meaning or model quality."""
+    if not target or target not in before:
+        return {'status':'choose_target','note':'Select an outcome in Train & compare to inspect label balance during cleaning.'}
+    after_target = target if after_target is None else after_target
+    if after_target not in after:
+        return {'status':'removed','target':target,'note':'This change removes the selected outcome column.'}
+    context = {'target': target, 'after_target': after_target}
+    if task=='regression':
+        def stats(series):
+            s=pd.to_numeric(series,errors='coerce').replace([np.inf,-np.inf],np.nan)
+            return {'finite':int(s.notna().sum()),'missing_or_nonfinite':int(s.isna().sum()),
+                    'mean':_number(s.mean()),'median':_number(s.median()),'min':_number(s.min()),'max':_number(s.max())}
+        return {'status':'numeric',**context,'before':stats(before[target]),'after':stats(after[after_target]),
+                'note':'Numeric outcome distribution before and after cleaning. Finite values only; changes are not proof of model improvement.'}
+    if before[target].nunique(dropna=True)>30 or after[after_target].nunique(dropna=True)>30:
+        return {'status':'not_categorical',**context,'note':'Class-share analysis is limited to outcomes with at most 30 observed values; numeric outcomes need separate distribution review.'}
+    def counts(s):
+        result={}
+        for v,n in s.value_counts(dropna=False).items():
+            key=('missing','Missing') if pd.isna(v) else (type(v).__name__,str(v))
+            result[key]=result.get(key,0)+int(n)
+        return result
+    a,b=counts(before[target]),counts(after[after_target]);rows=[];removed=[]
+    for kind,label in dict.fromkeys([*a,*b]):
+        x,y=a.get((kind,label),0),b.get((kind,label),0)
+        delta=(y/len(after)-x/len(before))*100 if len(after) and len(before) else None
+        rows.append({'label':label,'type':kind,'before':x,'after':y,'share_change_pp':delta})
+        if kind!='missing' and x and not y:removed.append(label)
+    return {'status':'ready',**context,'rows':rows,'removed_classes':removed,
+            'max_share_change_pp':max((abs(r['share_change_pp']) for r in rows if r['share_change_pp'] is not None),default=None),
+            'note':'Observed outcome proportions, including missing labels. A shift is evidence of changed sample composition, not proof of bias or better predictions.'}

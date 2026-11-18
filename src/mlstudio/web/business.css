@@ -1,7 +1,11 @@
-.workspace-mode{margin:0 4px 14px}.workspace-mode>span,.sidebar-dataset>span{font-size:9px;letter-spacing:1px;font-weight:650;color:var(--muted)}
-.workspace-mode>div{display:grid;gap:4px;margin-top:8px;background:var(--surface-soft);padding:4px;border-radius:10px;border:1px solid var(--border)}
-.workspace-mode button{font:inherit;font-size:12px;padding:8px 7px;border:0;border-radius:7px;background:transparent;text-align:left;color:var(--muted);cursor:pointer}
-.workspace-mode button[aria-pressed=true]{background:var(--purple-light);color:var(--accent);font-weight:650}
+.workspace-mode{margin:0 4px 14px;padding:11px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.workspace-mode-heading{display:grid;gap:3px;margin:0 1px 9px}.workspace-mode-heading strong{font-size:12px;color:var(--ink);font-weight:700}.workspace-mode-heading small{font-size:10px;line-height:1.4;color:var(--muted)}
+.workspace-mode-options{display:grid;gap:5px}
+.workspace-mode button{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:8px;border:1px solid var(--border);border-radius:9px;background:var(--surface);text-align:left;color:var(--ink);cursor:pointer;font:inherit;transition:background .15s,border-color .15s,color .15s}
+.workspace-mode button .icon{width:17px;height:17px;flex:none;color:var(--accent)}
+.workspace-mode-copy{display:grid;gap:2px;min-width:0}.workspace-mode-copy strong{font-size:11px;line-height:1.35;font-weight:650;color:var(--ink)}.workspace-mode-copy small{font-size:9px;line-height:1.35;color:var(--muted)}
+.workspace-mode button[aria-pressed=true]{background:var(--purple-light);border-color:color-mix(in srgb,var(--purple) 38%,var(--border));box-shadow:0 1px 3px #0000000a}
+.workspace-mode button:hover:not([aria-pressed=true]){background:var(--surface-soft);border-color:var(--border-strong,var(--border))}
 .sidebar-dataset{margin:0 4px 18px;padding:12px 9px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
 .sidebar-dataset>div{display:flex;align-items:center;gap:6px;margin-top:8px}.sidebar-dataset strong{font-size:12px;line-height:1.5;overflow-wrap:anywhere;min-width:0;flex:1;color:var(--ink);font-weight:700}
 .sidebar-dataset small{display:block;color:var(--muted);font-size:10px;margin-top:5px}.sidebar-dataset-action{flex-shrink:0}
@@ -16,3 +20,160 @@ html:root .quiet-studio .sidebar-dataset #remove-dataset{width:30px;height:30px;
 .business-trend{width:100%;max-height:330px;display:block;color:var(--muted)}.business-health{display:flex;gap:20px;flex-wrap:wrap;border:1px solid var(--border);background:var(--surface-soft);padding:18px;border-radius:10px;margin-top:20px;font-size:12px}.business-export-grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:20px}.business-welcome{max-width:800px;margin:50px auto;padding:40px;background:var(--surface);border:1px solid var(--border);border-radius:16px}.business-welcome h2{font-size:32px;margin:20px 0 15px}.business-welcome p{margin-bottom:24px}
 @media(max-width:1150px){.business-kpis{grid-template-columns:1fr 1fr}.business-grid{grid-template-columns:1fr}.business-form{grid-template-columns:1fr 1fr}.business-filter-builder{grid-template-columns:1fr 1fr}.business-filter-builder .button{margin:0 0 16px}}
 @media(max-width:850px){.business-form{grid-template-columns:1fr}.business-kpis{gap:9px}.business-kpi{padding:12px}.business-kpi strong{font-size:23px}.business-filter-builder{grid-template-columns:1fr}.business-welcome{padding:24px}.sidebar-dataset{padding:10px 6px}.business-bar{gap:8px}}
+
+/* Keep the workspace choice distinct from the dataset identity card. */
+html:root .quiet-studio .sidebar .brand{margin-bottom:18px}
+html:root .quiet-studio .sidebar-dataset{position:relative;margin:0 4px 18px;padding:13px 11px 11px;border:1px solid var(--border);border-radius:13px;background:var(--surface);min-width:0}
+html:root .quiet-studio .sidebar-dataset::before{content:'';position:absolute;left:16px;right:16px;top:-1px;height:2px;background:linear-gradient(90deg,var(--purple),color-mix(in srgb,var(--purple) 10%,var(--surface)));border-radius:2px}
+html:root .quiet-studio .dataset-dock-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 7px;gap:8px;color:var(--muted);font-size:11px;line-height:1.5}
+.dataset-dock-heading>span:first-child{display:flex;gap:6px;align-items:center}.dataset-dock-heading .icon{width:14px;height:14px;color:var(--purple)}
+.dataset-version{font-size:10px;font-variant-numeric:tabular-nums;padding:1px 6px;border:1px solid var(--border);border-radius:5px;color:var(--muted);background:var(--surface-soft)}
+html:root .quiet-studio .dataset-dock-file{margin:0;gap:5px;min-width:0}
+html:root .quiet-studio .dataset-open{display:block;flex:1;min-width:0;overflow:hidden;text-align:left;border:0;border-radius:5px;background:transparent;color:var(--ink);padding:4px 0;cursor:pointer;font:inherit}
+html:root .quiet-studio .dataset-open strong{display:block;font-size:13px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+html:root .quiet-studio .dataset-open:hover strong{color:var(--purple)}
+html:root .quiet-studio .sidebar-dataset small{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:3px;color:var(--muted);font-size:11px;line-height:1.6}
+html:root .quiet-studio .sidebar-dataset small span+span{padding-left:10px;border-left:1px solid var(--border)}
+html:root .quiet-studio .sidebar-dataset-action .icon-button,html:root .quiet-studio .sidebar-dataset #remove-dataset{display:grid;place-items:center;width:28px;height:28px;min-height:28px;padding:6px;color:var(--muted);background:transparent;border:1px solid transparent;border-radius:7px}
+html:root .quiet-studio .sidebar-dataset-action button:hover{border-color:var(--border);background:var(--surface-soft);color:var(--purple)}
+html:root .quiet-studio .workspace-mode{margin:0 4px 13px;padding:11px 10px;border:1px solid var(--border);border-radius:12px;background:var(--surface);min-width:0}
+html:root .quiet-studio .workspace-mode button{min-height:42px}
+html:root .quiet-studio :is(.dataset-open,.workspace-mode button,.sidebar-dataset-action button):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){html:root .quiet-studio .workspace-mode button{transition:none}}
+html[data-motion=reduced]:root .quiet-studio .workspace-mode button{transition:none}
+
+/* Refined navigation rail: clearer grouping, a compact mode switch and a stronger active location. */
+html:root .quiet-studio .sidebar{
+  padding:18px 10px 10px;
+  background:linear-gradient(165deg,color-mix(in srgb,var(--purple-light) 48%,var(--surface)) 0%,var(--surface) 230px,color-mix(in srgb,var(--surface-soft) 55%,var(--surface)) 100%);
+  border-right:1px solid color-mix(in srgb,var(--border) 78%,var(--purple));
+  box-shadow:5px 0 22px color-mix(in srgb,var(--ink) 4%,transparent);
+}
+html:root .quiet-studio .sidebar .brand{
+  padding:2px 9px 14px;
+  margin:0 2px 13px!important;
+  border-bottom:1px solid var(--line);
+}
+html:root .quiet-studio .workspace-mode{
+  margin:0 2px 11px;
+  padding:10px;
+  border:1px solid color-mix(in srgb,var(--purple) 20%,var(--border));
+  border-radius:14px;
+  background:linear-gradient(145deg,color-mix(in srgb,var(--purple-light) 62%,var(--surface)),var(--surface) 78%);
+  box-shadow:0 5px 16px color-mix(in srgb,var(--purple) 7%,transparent);
+}
+html:root .quiet-studio .workspace-mode-heading{gap:4px;margin:0 2px 8px}
+html:root .quiet-studio .workspace-mode-heading strong{font-size:11px;letter-spacing:-.1px}
+html:root .quiet-studio .workspace-mode-heading small{font-size:9px;line-height:1.45}
+html:root .quiet-studio .workspace-mode-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+html:root .quiet-studio .workspace-mode button{
+  display:grid;
+  grid-template-columns:15px minmax(0,1fr);
+  align-items:center;
+  gap:5px;
+  min-height:43px;
+  padding:7px 6px;
+  border-radius:10px;
+  text-align:left;
+}
+html:root .quiet-studio .workspace-mode button .icon{width:15px;height:15px}
+html:root .quiet-studio .workspace-mode-copy{display:block;min-width:0}
+html:root .quiet-studio .workspace-mode-copy strong{font-size:9px;line-height:1.25;overflow-wrap:anywhere}
+html:root .quiet-studio .workspace-mode-copy small{display:none}
+html:root .quiet-studio .workspace-mode button[aria-pressed=true]{background:linear-gradient(135deg,var(--purple-light),color-mix(in srgb,var(--purple-light) 65%,var(--surface)));border-color:color-mix(in srgb,var(--purple) 52%,var(--border));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--purple) 8%,transparent),0 2px 6px color-mix(in srgb,var(--purple) 9%,transparent)}
+html:root .quiet-studio #navigation{display:flex;flex-direction:column;gap:5px;padding:1px 3px 12px;scrollbar-width:thin}
+html:root .quiet-studio #navigation .nav-group{display:grid;gap:2px;padding:0 0 6px}
+html:root .quiet-studio #navigation .nav-group:not(:last-child){border-bottom:1px solid var(--line)}
+html:root .quiet-studio #navigation .nav-group-heading,
+html:root .quiet-studio .business-shared-links>.nav-group-heading{
+  margin:3px 10px 4px;
+  color:var(--quiet);
+  font-size:8px;
+  font-weight:750;
+  line-height:1.4;
+  letter-spacing:1px;
+}
+html:root .quiet-studio #navigation .nav-item{
+  position:relative;
+  width:100%;
+  min-height:44px;
+  margin:0;
+  padding:12px 14px;
+  gap:11px;
+  border:0;
+  border-radius:10px;
+  font-size:13px;
+  font-weight:590;
+  transition:background .16s,border-color .16s,color .16s,transform .16s;
+}
+html:root .quiet-studio #navigation .nav-item .icon{width:20px;height:20px;transition:transform .16s,color .16s}
+html:root .quiet-studio #navigation .nav-item:hover:not(.active){transform:translateX(2px)}
+html:root .quiet-studio #navigation .nav-item:hover .icon{transform:scale(1.06)}
+html:root .quiet-studio #navigation .nav-item.active{
+  color:var(--accent);
+  border-color:color-mix(in srgb,var(--purple) 24%,var(--border));
+  background:linear-gradient(100deg,color-mix(in srgb,var(--purple-light) 78%,var(--surface)),var(--purple-light));
+  box-shadow:0 3px 9px color-mix(in srgb,var(--purple) 9%,transparent);
+}
+html:root .quiet-studio #navigation .nav-item.active::before{
+  display:block;
+  content:"";
+  position:absolute;
+  left:3px;
+  top:9px;
+  bottom:9px;
+  width:3px;
+  border-radius:4px;
+  background:var(--purple);
+}
+html:root .quiet-studio #navigation .nav-item:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+html:root .quiet-studio .business-shared-links{margin-top:2px;padding:8px 0 10px;gap:4px}
+html:root .quiet-studio .business-shared-links .button{min-height:34px;padding:6px 9px;border-radius:9px;font-size:11px}
+@media(max-height:760px){
+  html:root .quiet-studio .sidebar{padding-top:12px}
+  html:root .quiet-studio .sidebar .brand{padding-bottom:10px;margin-bottom:9px!important}
+  html:root .quiet-studio .workspace-mode{padding:8px;margin-bottom:7px}
+  html:root .quiet-studio .workspace-mode-heading{margin-bottom:6px}
+  html:root .quiet-studio .workspace-mode button{min-height:38px}
+  html:root .quiet-studio #navigation .nav-group{padding-bottom:4px}
+  html:root .quiet-studio #navigation .nav-item{min-height:44px;padding-block:12px}
+}
+
+/* The active dataset belongs to the Workspace page, not a second sidebar card. */
+html:root .quiet-studio .sidebar>.sidebar-dataset{display:none}
+html:root .quiet-studio .workspace-header{align-items:flex-start}
+html:root .quiet-studio .workspace-dataset-identity{flex:1;min-width:260px}
+html:root .quiet-studio .workspace-dataset-facts{display:grid;gap:0;max-width:390px;margin:12px 0 0;padding:0}
+html:root .quiet-studio .workspace-dataset-facts>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:22px;padding:5px 0;border-bottom:1px solid var(--line)}
+html:root .quiet-studio .workspace-dataset-facts dt{color:var(--muted);font-size:11px;font-weight:650}
+html:root .quiet-studio .workspace-dataset-facts dd{margin:0;color:var(--ink);font-size:12px;font-weight:750;font-variant-numeric:tabular-nums}
+html:root .quiet-studio .workspace-header .actions{align-self:flex-start;max-width:650px}
+html:root .quiet-studio .workspace-remove-dataset{color:var(--red,#9e3046);border-color:color-mix(in srgb,var(--red,#9e3046) 38%,var(--border))}
+html:root .quiet-studio .workspace-remove-dataset:hover:not(:disabled){background:var(--red-bg,color-mix(in srgb,var(--red,#9e3046) 8%,var(--surface)));border-color:var(--red,#9e3046)}
+
+/* Make the workspace switch easy to scan and show a clear, brief transition. */
+html:root .quiet-studio .workspace-mode-options{grid-template-columns:minmax(0,1fr);gap:6px}
+html:root .quiet-studio .workspace-mode button{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-height:39px;
+  padding:8px 10px;
+  text-align:left;
+}
+html:root .quiet-studio .workspace-mode button .icon{width:16px;height:16px}
+html:root .quiet-studio .workspace-mode-copy{display:block;min-width:0}
+html:root .quiet-studio .workspace-mode-copy strong{display:block;overflow:visible;white-space:nowrap;font-size:11px;line-height:1.35;letter-spacing:0}
+.workspace-mode-transition{display:flex;align-items:center;gap:8px;min-height:27px;margin:8px 1px 0;padding:5px 8px;border-radius:8px;background:color-mix(in srgb,var(--purple-light) 72%,var(--surface));color:var(--muted);font-size:10px;line-height:1.35;animation:workspace-notice-in .2s ease-out both}
+.workspace-mode-transition strong{color:var(--ink);font-weight:700}
+.workspace-switch-spinner{position:relative;display:grid;place-items:center;width:15px;height:15px;flex:none;border:2px solid color-mix(in srgb,var(--purple) 26%,transparent);border-top-color:var(--purple);border-radius:50%;animation:workspace-switch-spin .7s linear infinite}
+.workspace-switch-spinner i{width:3px;height:3px;border-radius:50%;background:var(--purple)}
+.workspace-switch-check{display:grid;place-items:center;width:15px;height:15px;flex:none;border-radius:50%;background:color-mix(in srgb,var(--purple) 16%,var(--surface));color:var(--purple);font-size:11px;font-weight:800}
+.workspace-mode-transition.is-ready{animation:workspace-notice-in .18s ease-out both}
+#content.workspace-mode-enter{animation:workspace-content-enter .42s cubic-bezier(.2,.7,.25,1) both}
+@keyframes workspace-switch-spin{to{transform:rotate(360deg)}}
+@keyframes workspace-notice-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+@keyframes workspace-content-enter{from{opacity:.55;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.workspace-mode-transition,.workspace-switch-spinner,#content.workspace-mode-enter{animation:none!important}}
+html[data-motion=reduced] .workspace-mode-transition,html[data-motion=reduced] .workspace-switch-spinner,html[data-motion=reduced] #content.workspace-mode-enter{animation:none!important}
+@media(max-width:850px){html:root .quiet-studio .workspace-dataset-identity{min-width:0;width:100%}html:root .quiet-studio .workspace-dataset-facts{max-width:none}html:root .quiet-studio .workspace-header .actions{width:100%}}

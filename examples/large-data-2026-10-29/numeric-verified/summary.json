@@ -1,0 +1,155 @@
+[
+  {
+    "case": "covertype-charts",
+    "pid": 20232,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.3316,
+        "cpu_seconds": 1.4688,
+        "peak_working_set_mb": 662.68,
+        "peak_private_mb": 2080.12,
+        "details": {
+          "rows": 581012,
+          "columns": 55,
+          "csv_mb": 75.17,
+          "frame_mb": 243.8
+        }
+      },
+      {
+        "name": "Chart histogram ",
+        "status": "passed",
+        "seconds": 0.3091,
+        "cpu_seconds": 0.2969,
+        "peak_working_set_mb": 542.34,
+        "peak_private_mb": 1247.73,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 40392,
+          "flagged_rows": 6552,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Chart scatter ",
+        "status": "passed",
+        "seconds": 1.5811,
+        "cpu_seconds": 1.5781,
+        "peak_working_set_mb": 548.73,
+        "peak_private_mb": 1253.05,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 789293,
+          "flagged_rows": 11534,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Chart box ",
+        "status": "passed",
+        "seconds": 0.5481,
+        "cpu_seconds": 0.5781,
+        "peak_working_set_mb": 562.49,
+        "peak_private_mb": 1260.55,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 1000756,
+          "flagged_rows": 6552,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Chart bar ",
+        "status": "passed",
+        "seconds": 0.2629,
+        "cpu_seconds": 0.2656,
+        "peak_working_set_mb": 623.73,
+        "peak_private_mb": 1373.26,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 36298,
+          "flagged_rows": 0,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Chart correlation pearson",
+        "status": "passed",
+        "seconds": 0.8719,
+        "cpu_seconds": 0.9062,
+        "peak_working_set_mb": 584.79,
+        "peak_private_mb": 1284.0,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 113664,
+          "flagged_rows": 46344,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Chart correlation spearman",
+        "status": "passed",
+        "seconds": 1.2393,
+        "cpu_seconds": 1.2344,
+        "peak_working_set_mb": 615.02,
+        "peak_private_mb": 1316.28,
+        "details": {
+          "active_rows": 250000,
+          "svg_bytes": 114745,
+          "flagged_rows": 46344,
+          "numeric_evidence_asserted": true
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "ea35ca6820fcbe0bdc6707e9ed31e11a9de84f07d88da73b511c737383c271a6"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  },
+  {
+    "case": "business",
+    "pid": 9488,
+    "status": "passed",
+    "steps": [
+      {
+        "name": "CSV import",
+        "status": "passed",
+        "seconds": 0.1912,
+        "cpu_seconds": 0.1875,
+        "peak_working_set_mb": 195.98,
+        "peak_private_mb": 870.15,
+        "details": {
+          "rows": 100000,
+          "columns": 6,
+          "csv_mb": 4.54,
+          "frame_mb": 22.87
+        }
+      },
+      {
+        "name": "KPI / segments / trend / pivot / scenario",
+        "status": "passed",
+        "seconds": 0.7993,
+        "cpu_seconds": 0.7344,
+        "peak_working_set_mb": 218.62,
+        "peak_private_mb": 893.49,
+        "details": {
+          "rows": 100000,
+          "sales_total": 32392675.0,
+          "paired_profit": 12956825.0,
+          "drilldown_shown": 200,
+          "numeric_assertions": true
+        }
+      },
+      {
+        "name": "Source preservation",
+        "status": "passed",
+        "sha256": "16e22c7d790c49860ebc650f5fb91d34bdf372d17fe57bd76c2323a4885cbf5f"
+      }
+    ],
+    "memory_scope": "Main worker process; Qt renderer children excluded."
+  }
+]

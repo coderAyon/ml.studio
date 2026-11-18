@@ -50,6 +50,23 @@ def test_empty_numeric_dashboard_and_offline_urls(tmp_path):
     controller.close()
 
 
+def test_target_and_task_changes_invalidate_the_cleaning_receipt(tmp_path):
+    app, controller, bridge = controller_with_data(tmp_path)
+    payload = json.dumps({'operation': 'Trim whitespace', 'column': 'name'})
+    bridge.command('configure', '{"target":"name"}')
+    bridge.command('preprocess_preview', payload)
+    assert bridge.snapshot()['preprocessing']['preview']['receipt']['target_shift']['target'] == 'name'
+    bridge.command('configure', '{"target":"x"}')
+    assert bridge.snapshot()['preprocessing']['preview'] is None
+
+    bridge.command('preprocess_preview', payload)
+    bridge.command('task', '{"task":"regression"}')
+    assert bridge.snapshot()['preprocessing']['preview'] is None
+    bridge.command('preprocess_preview', payload)
+    assert bridge.snapshot()['preprocessing']['preview']['receipt']['target_shift']['status'] == 'numeric'
+    controller.close()
+
+
 def test_research_invalid_design_does_not_corrupt_saved_settings(tmp_path):
     app, controller, bridge = controller_with_data(tmp_path)
     original=dict(bridge.research.options)

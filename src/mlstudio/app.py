@@ -6,6 +6,7 @@ import copy
 from dataclasses import asdict
 from pathlib import Path
 import sys
+from threading import Event
 
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QRunnable, QSettings, Qt, QThreadPool, Signal
@@ -15,12 +16,14 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from . import __version__
+from .branding import app_icon, set_windows_app_user_model_id
 from .analyzer import analyze, profile
 from .data import DatasetVersions, Transformation, load_csv
 from .report import export_report
 from .storage import Store, user_directory
 from .training import ALGORITHMS, REGRESSION, TrainingResult, train, compare, cluster, predict
 from .workflow import Graph
+from .jobs import JobCancelled, run_cancellable
 
 
 class FrameModel(QAbstractTableModel):
@@ -47,6 +50,7 @@ class FrameModel(QAbstractTableModel):
 class WorkerSignals(QObject):
     done = Signal(object)
     failed = Signal(str)
+    cancelled = Signal()
 
 
 class Worker(QRunnable):
@@ -54,10 +58,13 @@ class Worker(QRunnable):
         super().__init__()
         self.function = function
         self.signals = WorkerSignals()
+        self.cancel = Event()
 
     def run(self):
         try:
-            self.signals.done.emit(self.function())
+            self.signals.done.emit(run_cancellable(self.function, self.cancel))
+        except JobCancelled:
+            self.signals.cancelled.emit()
         except Exception as exc:
             logging.exception("Background operation failed")
             self.signals.failed.emit(str(exc))
@@ -156,8 +163,12 @@ class MainWindow(QMainWindow):
         self.issues = []
         self.result = None
         self.preparation = None
+        self.workflow_sources = {}
         self.busy = False
-        self.setWindowTitle(f"ML Studio {__version__} · Offline machine learning")
+        self.active_worker = None
+        self.cancelling = False
+        self.setWindowTitle("ML Studio")
+        self.setWindowIcon(app_icon())
         self.resize(1360, 860)
         shell = QWidget()
         layout = QHBoxLayout(shell)
@@ -315,24 +326,49 @@ class MainWindow(QMainWindow):
         settings.addWidget(info)
 
     def background(self, function, complete, message):
+        if self.busy:
+            raise ValueError("Wait for the current operation to finish.")
         self.busy = True
         self.statusBar().showMessage(message)
         worker = Worker(function)
         self.active_worker = worker
 
-        def done(value):
+        def finish(status):
+            if self.active_worker is not worker:
+                return False
             self.busy = False
-            self.statusBar().showMessage("Ready · Operation completed")
+            self.cancelling = False
+            self.active_worker = None
+            self.statusBar().showMessage(status)
+            return True
+
+        def cancelled():
+            finish("Operation cancelled")
+
+        def done(value):
+            if worker.cancel.is_set():
+                cancelled()
+                return
+            if not finish("Ready · Operation completed"):
+                return
             self.guard(lambda: complete(value))
 
         def failed(message):
-            self.busy = False
-            self.statusBar().showMessage("Operation failed")
-            self.notify_error(message)
+            if worker.cancel.is_set():
+                cancelled()
+            elif finish("Operation failed"):
+                self.notify_error(message)
 
         worker.signals.done.connect(done)
         worker.signals.failed.connect(failed)
+        worker.signals.cancelled.connect(cancelled)
         self.pool.start(worker)
+
+    def cancel_background(self):
+        if self.busy and self.active_worker is not None and not self.cancelling:
+            self.cancelling = True
+            self.active_worker.cancel.set()
+            self.statusBar().showMessage("Stopping at the next safe point…")
 
     def require_data(self):
         if self.dataset is None:
@@ -363,23 +399,30 @@ class MainWindow(QMainWindow):
                 return
             options = {"delimiter": {"Auto": None, "Tab": "\t"}.get(delimiter.currentText(), delimiter.currentText()), "encoding": encoding.currentText(), "header": header.currentIndex() == 0, "decimal": decimal.currentText()}
         def loaded(value):
-            frame, issues = value
+            versions, issues = value
             self.source, self.import_options = path, options
             self.active_project_path = None
             self.preparation = None
-            self.dataset, self.issues, self.result = DatasetVersions(frame), issues, None
+            self.dataset, self.issues, self.result = versions, issues, None
             self.refresh_data()
             self.navigation.setCurrentRow(2)
 
+        previous_target=self.target.currentText()
+        previous_task='regression' if self.algorithm.currentText() in REGRESSION else 'classification'
         def read():
             frame = load_csv(path, **options)
-            return frame, analyze(frame)
+            versions = DatasetVersions(frame)
+            versions.describe()  # Exact profile is computed on this worker, once per revision.
+            versions.guidance(previous_target if previous_target in frame else '',previous_task)
+            return versions, analyze(frame)
         self.background(read, loaded, "Loading and analyzing CSV…")
 
     def refresh_data(self):
-        frame = self.require_data()
+        if self.dataset is None:
+            self.require_data()
+        frame = self.dataset.current_view
         self.table.setModel(FrameModel(frame))
-        p = profile(frame)
+        p = self.dataset.describe()
         self.overview.setText(f"{Path(self.source).name}  ·  {p['rows']:,} rows × {p['columns']} columns  ·  {p['bytes']/1024**2:.2f} MB  ·  Version {self.dataset.index}")
         self.schema.setPlainText(json.dumps(p["fields"], indent=2))
         for combo in [self.target, self.clean_column, self.chart_x, self.chart_y]:
@@ -559,7 +602,7 @@ class MainWindow(QMainWindow):
         preparation=copy.deepcopy(self.preparation)
         self.background(lambda: graph.execute(frame, target, algorithm,preparation=preparation), complete, "Executing workflow…")
 
-    def save_project(self, path=None):
+    def save_project(self, path=None, *, recovery=False):
         self.require_data()
         if not path:
             path, _ = QFileDialog.getSaveFileName(self, "Save project", "project.mlstudio.json", "ML Studio (*.json)")
@@ -569,7 +612,25 @@ class MainWindow(QMainWindow):
             if Path(path).resolve() in protected:
                 raise ValueError("Choose a new project path to preserve the source CSV.")
             graph = self.canvas.snapshot()
+            from .flow_engine import validate_flow
+            graph=validate_flow({"nodes":graph.nodes,"edges":graph.edges})
+            from .data import load_csv
+            from .project_data import pack_frame
+            workflow_sources={}
+            for key,node in graph.nodes.items():
+                params=node.get('params',{})
+                if node.get('type')!='Dataset' or params.get('source')!='file':continue
+                source_frame=self.workflow_sources.get(key)
+                if source_frame is None:
+                    source_path=params.get('path','')
+                    if not Path(source_path).is_file():
+                        raise ValueError(f"Workflow source for step {key} is unavailable. Choose its CSV again before saving this portable project.")
+                    source_frame=load_csv(source_path)
+                if len(source_frame)>20000 or len(source_frame.columns)>300:
+                    raise ValueError(f"Workflow source for step {key} exceeds 20,000 rows or 300 columns.")
+                workflow_sources[key]=pack_frame(source_frame)
             payload = {"version": 1, "source": str(Path(self.source).resolve()), "fingerprint": hashlib.sha256(Path(self.source).read_bytes()).hexdigest() if Path(self.source).is_file() else None, "import": self.import_options, "operations": self.dataset.log[:self.dataset.index], "workflow": {"nodes": graph.nodes, "edges": graph.edges}, "target": self.target.currentText(), "algorithm": self.algorithm.currentText()}
+            payload['embedded_workflow_sources']=workflow_sources
             payload["preparation"] = self.preparation
             payload['business_config']=getattr(self,'business_config',{})
             from .project_data import pack_frame
@@ -577,23 +638,36 @@ class MainWindow(QMainWindow):
             from uuid import uuid4
             temporary = Path(path).with_name(Path(path).name+"."+uuid4().hex+".tmp")
             try:
-                temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                temporary.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
                 temporary.replace(path)
             finally:
                 temporary.unlink(missing_ok=True)
-            self.settings.setValue("lastProject", path)
-            self.active_project_path = path
+            if not recovery:
+                self.settings.setValue("lastProject", path)
+                self.active_project_path = path
 
     def open_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open project", "", "ML Studio (*.json)")
         if not path:
             return
+        self.load_project(path)
+
+    def load_project(self, path, *, recovered=False):
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        if payload.get("version") != 1 or not isinstance(payload.get("operations"), list):
+        if (not isinstance(payload, dict) or type(payload.get("version")) is not int or payload.get("version") != 1
+                or not isinstance(payload.get("operations"), list)
+                or not isinstance(payload.get("source"), str) or not payload.get("source")
+                or not isinstance(payload.get("import"), dict)
+                or not isinstance(payload.get("target", ""), str)
+                or not isinstance(payload.get("algorithm", ""), str)
+                or payload.get("preparation") is not None and not isinstance(payload.get("preparation"), dict)
+                or not isinstance(payload.get("business_config", {}), dict)):
             raise ValueError("Unsupported or corrupted project schema.")
-        graph = Graph(**payload["workflow"])
-        if graph.nodes:
-            graph.order(allow_disconnected=True)
+        from .flow_engine import validate_flow
+        graph=validate_flow(payload.get("workflow"))
+        embedded_workflow=payload.get('embedded_workflow_sources',{})
+        if not isinstance(embedded_workflow,dict) or len(embedded_workflow)>60 or any(key not in graph.nodes or graph.nodes[key].get('type')!='Dataset' or graph.nodes[key].get('params',{}).get('source')!='file' for key in embedded_workflow):
+            raise ValueError('Invalid embedded workflow sources in project.')
         def read():
             embedded=payload.get('embedded_source')
             if embedded:
@@ -608,12 +682,17 @@ class MainWindow(QMainWindow):
                 versions.apply(Transformation(**operation))
             from .training_prep import validate_preparation
             preparation=validate_preparation(payload.get("preparation"),versions.current.columns,payload.get("target"))
-            return versions, analyze(versions.current), preparation
+            from .project_data import unpack_frame
+            workflow_frames={key:unpack_frame(value) for key,value in embedded_workflow.items()}
+            for key,source_frame in workflow_frames.items():
+                if len(source_frame)>20000 or len(source_frame.columns)>300:
+                    raise ValueError(f"Embedded CSV for workflow step {key} exceeds 20,000 rows or 300 columns.")
+            return versions, analyze(versions.current), preparation, workflow_frames
         def loaded(value):
-            self.dataset, self.issues, self.preparation = value
+            self.dataset, self.issues, self.preparation, self.workflow_sources = value
             business_config=payload.get('business_config',{})
             self.business_config=business_config if isinstance(business_config,dict) else {}
-            self.active_project_path = path
+            self.active_project_path = None if recovered else path
             self.source, self.import_options = payload["source"], payload["import"]
             self.result = None
             self.canvas.restore(graph)
@@ -709,9 +788,13 @@ QHeaderView::section { background: #edf2fa; padding: 8px; border: 0; }
 def main():
     directory = user_directory()
     logging.basicConfig(filename=directory / "mlstudio.log", level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    from .startup import splash_message
+    splash_message(QApplication.instance(), 'stage:Loading machine-learning tools')
     from .desktop import ModernWindow
+    set_windows_app_user_model_id()
     if QApplication.instance() is None:QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setWindowIcon(app_icon())
     app.setStyle("Fusion")
     app.setStyleSheet(THEME)
     if '--comparison-smoke' in sys.argv:
@@ -806,7 +889,15 @@ def main():
     geometry = window.controller.settings.value("modernGeometry")
     if geometry:
         window.restoreGeometry(geometry)
-    window.show()
+    screen = window.screen() or app.primaryScreen()
+    if screen:
+        # Seed the hidden window with its final work-area size before its first
+        # native show event; this prevents the small-window-to-maximized jump.
+        window.setGeometry(screen.availableGeometry())
+    state = (window.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowMaximized
+    window.setWindowState(state)
     from .startup import ready
+    # Let the embedded page initialize under the splash. Reveal the maximized
+    # window only after the first real UI render, avoiding a flash and resize jump.
     ready(window)
     sys.exit(app.exec())
