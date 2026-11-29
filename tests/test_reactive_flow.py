@@ -36,6 +36,30 @@ def test_prepared_output_is_real_training_only_and_source_unchanged():
     pd.testing.assert_frame_equal(f,original)
 
 
+def test_preprocess_node_starts_neutral_and_only_applies_selected_operations():
+    from mlstudio.flow_engine import FlowEngine
+    f=frame();original=f.copy(deep=True);engine=FlowEngine()
+    g={'nodes':{'1':{'type':'Dataset','position':[0,0]},
+        '2':{'type':'Prepare training','position':[200,0]},
+        '3':{'type':'Prepared output','position':[400,0]}},'edges':[['1','2'],['2','3']]}
+    first=engine.run(g,f,'label','Decision Tree',None,'data-v0')['nodes']
+    plan=first['2']['preparation']
+    assert first['2']['status']=='ready'
+    assert plan['imputation']=='none' and plan['categorical_imputation']=='none' and plan['scaling']=='none'
+    assert first['2']['comparison']['label']=='No optional preprocessors selected'
+    missing=next(cell for cell in first['2']['comparison']['cells'] if cell['before'] is None)
+    assert missing['after'] is None
+
+    g['nodes']['2']['params']={'preparation':{'imputation':'median','categorical_imputation':'most_frequent','scaling':'standard'}}
+    second=engine.run(g,f,'label','Decision Tree',None,'data-v0')['nodes']
+    assert second['2']['status']=='ready'
+    assert second['2']['preparation']['scaling']=='standard'
+    assert second['2']['comparison']['label']=='missing-value imputation, standard scaling'
+    changed=next(cell for cell in second['2']['comparison']['cells'] if cell['before'] is None)
+    assert changed['after'] is not None
+    pd.testing.assert_frame_equal(f,original)
+
+
 def test_disconnected_nodes_wait_and_cache_ignores_positions():
     from mlstudio.flow_engine import FlowEngine
     engine=FlowEngine();g=graph();g['nodes']['5']={'type':'Data table','position':[10,300]}
@@ -52,6 +76,26 @@ def test_disconnected_nodes_wait_and_cache_ignores_positions():
     approve_imputation(engine,g)
     four=engine.run(g,frame(),'label','Decision Tree',None,'v0')
     assert four['computed']==3 and four['cached']==1
+
+
+def test_range_filter_feeds_only_retained_records_to_preparation():
+    from mlstudio.flow_engine import FlowEngine
+    f = frame()
+    g = {'nodes': {'1': {'type':'Dataset','position':[0,0]},
+                   '2': {'type':'Filter rows','position':[200,0], 'params':{
+                       'mode':'range','column':'x','lower':'20','upper':'50'}},
+                   '3': {'type':'Prepare training','position':[400,0], 'params':{
+                       'preparation': {'scaling':'quantile_uniform','category_min_count':3}}}},
+         'edges': [['1','2'], ['2','3']]}
+    engine = FlowEngine()
+    out = engine.run(g,f,'label','Decision Tree',None,'range-test')['nodes']
+    assert out['2']['rows'] == 31
+    assert out['3']['status'] == 'ready'
+    assert engine.values['2'].frame.x.tolist() == list(range(20,51))
+    assert out['3']['preparation']['scaling'] == 'quantile_uniform'
+    assert out['3']['comparison']['total_rows'] == 31
+    assert len(f) == 80
+
 
 
 def test_result_branch_error_does_not_block_table_branch_and_cycle_rejected():
@@ -91,6 +135,21 @@ def test_exploratory_imputation_guard_blocks_only_evaluation_branch():
     g={'nodes':{'1':{'type':'Dataset','position':[0,0]},'2':{'type':'Train model','position':[200,0]},'3':{'type':'Data table','position':[200,200]}},'edges':[['1','2'],['1','3']]}
     r=FlowEngine().run(g,frame(),'label','Decision Tree',None,'v0',evaluation_error='Undo whole-data filling before evaluation')['nodes']
     assert r['2']['status']=='error' and r['3']['status']=='ready'
+
+
+def test_cached_learner_respects_changed_source_evaluation_guard():
+    from mlstudio.flow_engine import FlowEngine
+    engine = FlowEngine()
+    nodes = {'1': {'type': 'Dataset', 'position': [0, 0]},
+             '2': {'type': 'SGD Classifier', 'position': [200, 0]}}
+    graph = {'nodes': nodes, 'edges': [['1', '2']]}
+    records = frame()
+    def run(error):
+        return engine.run(graph, records, 'label', 'SGD Classifier', None, 'same-revision',
+                          evaluation_error=error)['nodes']['2']
+    assert run(None)['status'] == 'ready'
+    assert run('Review the changed evaluation scope')['status'] == 'error'
+    assert run(None)['status'] == 'ready'
 
 
 def test_project_roundtrip_preserves_node_parameters_and_incomplete_steps(tmp_path,monkeypatch):

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <metadata>Lucide 0.468.0 · https://lucide.dev
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+</metadata>
+  <symbol id="scatter" viewBox="0 0 24 24">
+    <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />
+  <circle cx="18.5" cy="5.5" r=".5" fill="currentColor" />
+  <circle cx="11.5" cy="11.5" r=".5" fill="currentColor" />
+  <circle cx="7.5" cy="16.5" r=".5" fill="currentColor" />
+  <circle cx="17.5" cy="14.5" r=".5" fill="currentColor" />
+  <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  </symbol>
+  <symbol id="histogram" viewBox="0 0 24 24">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M18 17V9" />
+  <path d="M13 17V5" />
+  <path d="M8 17v-3" />
+  </symbol>
+  <symbol id="box" viewBox="0 0 24 24">
+    <path d="M9 5v4" />
+  <rect width="4" height="6" x="7" y="9" rx="1" />
+  <path d="M9 15v2" />
+  <path d="M17 3v2" />
+  <rect width="4" height="8" x="15" y="5" rx="1" />
+  <path d="M17 13v3" />
+  <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  </symbol>
+  <symbol id="bar" viewBox="0 0 24 24">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M7 16h8" />
+  <path d="M7 11h12" />
+  <path d="M7 6h3" />
+  </symbol>
+  <symbol id="missing" viewBox="0 0 24 24">
+    <path d="M12 3v18" />
+  <path d="M3 12h18" />
+  <rect x="3" y="3" width="18" height="18" rx="2" />
+  </symbol>
+  <symbol id="correlation" viewBox="0 0 24 24">
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M3 9h18" />
+  <path d="M3 15h18" />
+  <path d="M9 3v18" />
+  <path d="M15 3v18" />
+  </symbol>
+  <symbol id="line" viewBox="0 0 24 24">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="m19 9-5 5-4-4-3 3" />
+  </symbol>
+  <symbol id="area" viewBox="0 0 24 24">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M7 11.207a.5.5 0 0 1 .146-.353l2-2a.5.5 0 0 1 .708 0l3.292 3.292a.5.5 0 0 0 .708 0l4.292-4.292a.5.5 0 0 1 .854.353V16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1z" />
+  </symbol>
+  <symbol id="density" viewBox="0 0 24 24">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M7 16c.5-2 1.5-7 4-7 2 0 2 3 4 3 2.5 0 4.5-5 5-7" />
+  </symbol>
+  <symbol id="violin" viewBox="0 0 24 24">
+    <path d="M2 10v3" />
+  <path d="M6 6v11" />
+  <path d="M10 3v18" />
+  <path d="M14 8v7" />
+  <path d="M18 5v13" />
+  <path d="M22 10v3" />
+  </symbol>
+  <symbol id="pca" viewBox="0 0 24 24">
+    <path d="M4 4v16h16" />
+  <path d="m4 20 7-7" />
+  </symbol>
+</svg>

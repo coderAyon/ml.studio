@@ -25,10 +25,13 @@ def run():
     c.target.setCurrentText('outcome');b.publish()
     wait_for(w,'window.appState?.dataset?.rows===120')
     js=lambda code:evaluate(w,code)
-    js("studioUI.navigate('preprocessing');true")
+    js("studioUI.navigate('preprocessing');document.querySelector('[data-prep-section=training]').click();true")
     assert js("document.querySelectorAll('#prep-imputation option').length===5")
-    assert js("document.querySelectorAll('#prep-scaling option').length===7")
+    assert js("""['quantile_normal','center','minmax_symmetric'].every(method=>
+        document.querySelector(`#prep-scaling option[value="${method}"]`))""")
     assert js("!!document.getElementById('prep-feature_selection')")
+    assert js("""['one_hot','drop_first','ordinal','tfidf'].every(method=>
+        document.querySelector(`[data-plan-encoding="category"] option[value="${method}"]`))""")
     js("document.querySelectorAll('.prep-training details').forEach(x=>x.open=true);true")
     for key,value in [('imputation','knn'),('scaling','minmax'),('categorical_imputation','constant'),('feature_selection','f_test'),('selection_k',2)]:
         js(f"(()=>{{const el=document.getElementById('prep-{key}');el.value={json.dumps(str(value))};el.dispatchEvent(new Event('change',{{bubbles:true}}));return true}})()")
@@ -50,8 +53,10 @@ def run():
     assert c.dataset.index==0
     pd.testing.assert_frame_equal(c.dataset.current,frame)
     capture(w,out,'models')
-    assert js('state.algorithms.length')==22
-    result={'passed':True,'algorithms':js('state.algorithms.length'),'checks':['5 numeric filling methods / 7 scaling methods visible',
+    from .training import ALGORITHMS
+    assert js('state.algorithms.length') == len(ALGORITHMS)
+    result={'passed':True,'algorithms':js('state.algorithms.length'),'checks':['Numeric filling, percentile, center and symmetric scale choices visible',
+        'Per-column one-hot, reference one-hot, ordinal and TF-IDF choices visible',
         'Advanced categorical filling, missing flags, bins and reduction controls visible',
         'KNN + Min–Max + missing flags + F-test saved through QWebChannel',
         'Task-specific new algorithms available','Actual model fit uses saved plan and 2 selected inputs',

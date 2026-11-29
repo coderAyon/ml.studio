@@ -27,21 +27,29 @@ def run(directory='examples/dataset-visuals-verified'):
     order=json.loads(js("JSON.stringify(Array.from(document.querySelectorAll('#navigation [data-page]')).map(el=>el.dataset.page))"))
     assert order[order.index('data')+1]=='dataset_visuals'
     js("document.querySelector('#navigation [data-page=dataset_visuals]').click();true")
-    wait_for(w,"window.appState.dataset_visuals?.kind==='scatter'")
-    assert js("document.querySelectorAll('[data-dv-kind]').length===5")
+    wait_for(w,"window.appState.dataset_visuals?.kind==='scatter' && !state.busy")
+    assert js("document.querySelectorAll('.dv-chart-tabs > .dv-chart-choices [data-dv-kind]').length===5")
     assert b.dataset_visual_result['outliers']['count']==1
-    assert js("Array.from(document.querySelectorAll('#linked-scatter circle')).some(n=>n.getAttribute('fill')==='#dc526c'&&n.textContent.includes('Row 121'))")
+    assert js("Array.from(document.querySelectorAll('#linked-scatter circle.flagged')).some(n=>n.textContent.includes('Row 121'))")
+    js("""document.querySelector('.dv-customize').open=true;
+       document.querySelector('#dv-grid').click();
+       const yl=document.querySelector('#dv-ylabel');yl.value='Width in cm';yl.dispatchEvent(new Event('input',{bubbles:true}));
+       document.querySelector('[data-action=dv_draw]').click();true""")
+    wait_for(w,"state.dataset_visuals.config.ylabel==='Width in cm' && !state.busy")
+    assert js("!document.querySelector('.dv-scatter-tick path') && document.querySelector('.dv-scatter-label').textContent.includes('Width in cm')")
     js("document.querySelector('[data-action=dv_rows]').click();true")
     assert js("document.querySelector('.dv-outlier-rows').open")
     assert js("document.querySelector('.dv-outlier-rows .table-scroll').textContent.includes('121')")
     capture(w,out,'dataset_visuals');(out/'dataset_visuals.png').replace(out/'scatter-light.png')
-    checks=['Dataset visuals immediately below My dataset; automatic scatter and exact flagged row 121']
-    for kind in ['histogram','box','bar','correlation']:
+    checks=['Automatic scatter, both axes, custom grid and exact flagged row 121']
+    js("document.querySelector('.dv-more-charts > summary').click();true")
+    kinds=json.loads(js("JSON.stringify([...document.querySelectorAll('[data-dv-kind]')].map(b=>b.dataset.dvKind))"))
+    for kind in [k for k in kinds if k not in {'scatter','correlation'}] + ['correlation']:
         js("document.querySelector('[data-dv-kind="+kind+"]').click();true")
-        wait_for(w,"window.appState.dataset_visuals.kind==='"+kind+"'")
-        assert js("!!document.querySelector('.dv-plot svg')||document.querySelector('.dv-plot img')?.naturalWidth>0")
+        wait_for(w,"window.appState.dataset_visuals.kind==='"+kind+"' && !state.busy")
+        wait_for(w,"!!document.querySelector('.dv-plot svg')||document.querySelector('.dv-plot img')?.naturalWidth>0")
         if kind=='correlation':assert js("document.querySelector('.dv-matrix-scroll title').textContent.includes('finite pairs')")
-    checks.append('All five chart tabs produce real dataset charts')
+    checks.append(f'All {len(kinds)} chart gallery choices render dataset results')
     for method in ['spearman','kendall','pearson']:
         js("document.querySelector('#dv-correlation').value='"+method+"';document.querySelector('#dv-correlation').dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-action=dv_draw]').click();true")
         wait_for(w,"window.appState.dataset_visuals.config.correlation==='"+method+"'")

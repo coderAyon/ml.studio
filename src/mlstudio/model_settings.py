@@ -2,11 +2,58 @@
 import numpy as np
 
 
+_ITERATIVE_DEFAULTS = {
+    'SGD Classifier': {'loss': 'log_loss', 'max_iter': 1000},
+    'SGD Regressor': {'max_iter': 1000},
+    'Neural Network': {'hidden_layer_sizes': 32, 'max_iter': 400},
+    'Neural Network Regressor': {'hidden_layer_sizes': 32, 'max_iter': 400},
+}
+
+# Defaults for the editable fields in the locked scikit-learn release.
+# Keep these available to the workspace before any estimator is imported.
+_FOREST = {'max_depth': None, 'n_estimators': 100, 'min_samples_split': 2, 'min_samples_leaf': 1}
+_BOOSTING = {'max_depth': 3, 'n_estimators': 100}
+_EDITABLE_DEFAULTS = {
+    'Logistic Regression': {'C': 1.0, 'l1_ratio': 0.0},
+    'Random Forest': _FOREST,
+    'Random Forest Regressor': _FOREST,
+    'Decision Tree': {'max_depth': None},
+    'Decision Tree Regressor': {'max_depth': None},
+    'KNN': {'n_neighbors': 5},
+    'KNN Regressor': {'n_neighbors': 5},
+    'SVM': {'C': 1.0},
+    'SVR': {'C': 1.0},
+    'Linear SVM': {'C': 1.0},
+    'Ridge': {'alpha': 1.0},
+    'Lasso': {'alpha': 1.0},
+    'Elastic Net': {'alpha': 1.0, 'l1_ratio': 0.5},
+    'Extra Trees': {'max_depth': None, 'n_estimators': 100},
+    'Extra Trees Regressor': {'max_depth': None, 'n_estimators': 100},
+    'Gradient Boosting': _BOOSTING,
+    'Gradient Boosting Regressor': {**_BOOSTING, 'alpha': 0.9},
+    'AdaBoost': {'n_estimators': 50},
+    'AdaBoost Regressor': {'n_estimators': 50},
+    **{name: {'alpha': 0.0001} for name in _ITERATIVE_DEFAULTS},
+}
+
+
 def parameter_specs(algorithm):
     from .training import ALGORITHMS
-    defaults=ALGORITHMS[algorithm]().get_params();spec={}
+    if algorithm not in ALGORITHMS:
+        raise KeyError(algorithm)
+    defaults = _EDITABLE_DEFAULTS.get(algorithm, {})
+    spec = {}
     for key,low,high in [('n_neighbors',1,99),('max_depth',1,50),('n_estimators',10,200),('C',.001,1000),('alpha',.0001,100),('l1_ratio',0,1)]:
         if key in defaults:spec[key]={'default':defaults[key],'min':low,'max':high,'integer':key in {'n_neighbors','max_depth','n_estimators'}}
+    if algorithm in _ITERATIVE_DEFAULTS:
+        settings = _ITERATIVE_DEFAULTS[algorithm]
+        spec['max_iter'] = {'label': 'Maximum iterations', 'default': settings['max_iter'], 'min': 1, 'max': 2000, 'integer': True}
+        if 'hidden_layer_sizes' in settings:
+            spec['hidden_layer_sizes'] = {'label': 'Units in the hidden layer', 'default': settings['hidden_layer_sizes'], 'min': 1, 'max': 256, 'integer': True}
+    if algorithm in {"Random Forest", "Random Forest Regressor"}:
+        for key, label, lower in [("min_samples_split","Minimum samples to split",2),
+                                  ("min_samples_leaf","Minimum samples per leaf",1)]:
+            spec[key] = {"label":label, "default":defaults[key], "min":lower, "max":100, "integer":True}
     return spec
 
 
@@ -18,7 +65,7 @@ def model_parameters(algorithm,values=None):
         if v is None and key=='max_depth':continue
         if isinstance(v,bool) or not isinstance(v,(int,float)) or not np.isfinite(v) or not s['min']<=v<=s['max'] or (s['integer'] and type(v) is not int):
             raise ValueError(f'{key} must be {"an integer" if s["integer"] else "a number"} from {s["min"]} to {s["max"]}.')
-    return dict(values)
+    return {**_ITERATIVE_DEFAULTS.get(algorithm, {}), **values}
 
 
 def search_grid(algorithm,min_rows):
@@ -29,3 +76,20 @@ def search_grid(algorithm,min_rows):
             if len(candidates)<2:raise ValueError('Too few training rows for neighbor search. Add rows or turn off tuning.')
             return {'model__'+key:candidates}
     raise ValueError('Small parameter search is unavailable for this method. Choose editable settings or another method.')
+
+
+def search_distribution(grid):
+    from scipy.stats import loguniform, randint
+    key, values = next(iter(grid.items()))
+    parameter = key.removeprefix("model__")
+    if parameter in {"C", "alpha"}:
+        return {key: loguniform(min(values), max(values))}
+    if parameter in {"n_neighbors", "n_estimators"}:
+        return {key: randint(min(values),max(values)+1)}
+    return {key: [2, 3, 4, 6, 8, None]}
+
+
+def searchable_algorithms():
+    from .training import ALGORITHMS
+    return [name for name in ALGORITHMS
+            if set(parameter_specs(name)) & {"n_neighbors", "C", "alpha", "max_depth", "n_estimators"}]

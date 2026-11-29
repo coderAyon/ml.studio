@@ -1,1 +1,72 @@
 .analysis-layout{display:grid;grid-template-columns:minmax(250px,.7fr) minmax(0,1.4fr);gap:20px}.analysis-column-list{max-height:240px;overflow:auto;margin:16px 0}.analysis-column-list label{display:flex;align-items:center;gap:8px;padding:7px 0}.analysis-column-list small{margin-left:auto;color:var(--muted)}.analysis-controls{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding-top:22px!important}.analysis-controls label{display:flex;align-items:center;gap:10px}.analysis-controls .button{margin-left:auto}.analysis-protocol{margin:18px 0;font-size:12px}.analysis-metrics{display:flex;gap:24px;flex-wrap:wrap;margin:22px 0}.analysis-metrics span,.analysis-metrics strong{display:block}.analysis-metrics span{font-size:11px;color:var(--muted)}.analysis-metrics strong{font-size:24px;margin-top:5px;color:var(--ink)}.diagnostic-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:20px}.diagnostic-charts img{display:block;width:100%;background:white}.analysis-results-link{margin-top:20px}@media(max-width:1000px){.analysis-layout,.diagnostic-charts{grid-template-columns:1fr}}html[data-theme=dark] .diagnostic-charts img{border-radius:8px}
+
+/* Train & Compare: visible estimator choices and comparable, complete reports. */
+.model-algorithm-field{padding:14px 15px 2px;border:1px solid var(--border);border-radius:11px;background:var(--surface-soft)}
+.model-algorithm-field select{width:100%;min-height:41px}
+.model-algorithm-field .hint{margin:8px 0 10px}
+.model-compare-panel{margin:17px 0 6px;padding:15px;border:1px solid var(--border);border-radius:12px;background:var(--surface-soft)}
+.model-compare-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:11px}
+.model-compare-heading h3,.comparison-model-stack>h3,.model-report-block h3{font-size:13px;margin:0 0 5px;color:var(--ink)}
+.model-compare-heading p{font-size:11px;line-height:1.6;color:var(--muted);margin:0}
+.compare-method-grid.feature-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:none;overflow:visible;margin:12px 0}
+.model-compare-panel .feature-choices label{display:flex;align-items:center;gap:8px;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--ink);font-size:11px;line-height:1.35;cursor:pointer}
+.model-compare-panel .feature-choices label:has(input:checked){border-color:var(--purple);background:var(--purple-light);color:var(--accent);font-weight:650}
+.model-compare-panel .feature-choices input{accent-color:var(--accent);flex-shrink:0}
+.model-more-algorithms{margin:9px 0;border-top:1px solid var(--line);padding-top:9px}
+.model-more-algorithms>summary{font-size:11px;color:var(--accent);font-weight:650;cursor:pointer;padding:5px 0}
+.model-compare-panel>.hint{font-size:10px;line-height:1.6;margin:10px 0;color:var(--muted)}
+.model-compare-footer{display:grid;gap:8px}
+.model-compare-footer>span{font-size:10px;color:var(--muted)}
+.model-compare-button{width:100%;min-height:42px}
+.model-comparison-results>.result-summary{margin:3px 0 17px}
+.model-comparison-table{min-width:680px}
+.model-comparison-table th,.model-comparison-table td{white-space:nowrap}
+.comparison-model-stack{display:grid;gap:10px;margin:23px 0}
+.comparison-model-stack>h3{margin:0}
+.comparison-model-stack>p{margin:0}
+.comparison-model-card{min-width:0;border:1px solid var(--border);border-radius:11px;background:var(--surface);padding:13px 15px}
+.comparison-model-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.comparison-model-card>header small{display:block;color:var(--accent);font-size:9px;font-weight:750;letter-spacing:1px}
+.comparison-model-card>header h4{font-size:13px;margin:4px 0 0;color:var(--ink)}
+.comparison-model-scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:7px;margin:12px 0}
+.comparison-model-scores>div{min-width:0;padding:8px 9px;border-radius:8px;background:var(--surface-soft)}
+.comparison-model-scores span,.comparison-model-scores b{display:block;overflow-wrap:anywhere}
+.comparison-model-scores span{font-size:9px;line-height:1.4;color:var(--muted)}
+.comparison-model-scores b{font-size:12px;color:var(--ink);margin-top:4px}
+.comparison-model-card>.help-details{margin:9px 0 0}
+.model-all-metrics{grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:14px 0}
+.model-all-metrics .metric{min-width:0}
+.model-all-metrics .metric b{overflow-wrap:anywhere}
+.model-report-block{margin:18px 0}
+.model-report-block>.hint{margin:5px 0 10px}
+.model-class-table,.model-confusion-table{width:100%;border-collapse:collapse;font-size:11px}
+.model-class-table th,.model-class-table td,.model-confusion-table th,.model-confusion-table td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.model-class-table th:first-child,.model-confusion-table th:first-child{text-align:left}
+.model-class-table thead,.model-confusion-table thead{background:var(--purple-light);color:var(--ink)}
+.model-class-table tbody th,.model-confusion-table tbody th{color:var(--ink);font-weight:650}
+.model-results-hub-detail{margin-top:15px}
+.results-comparison-hub{margin-bottom:20px}
+@media(max-width:680px){.compare-method-grid.feature-choices{grid-template-columns:1fr}.comparison-model-scores{grid-template-columns:repeat(2,minmax(0,1fr))}.model-compare-panel{padding:12px}.model-compare-heading{align-items:flex-start}}
+html[data-theme="dark"] .model-compare-panel{background:var(--surface-soft)}
+
+/* Results hub for a completed multi-algorithm run. */
+.decision-matrix-body{padding-top:16px}
+.decision-model-picker{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.decision-model-tab{display:inline-flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--ink);font:inherit;font-size:11px;cursor:pointer}
+.decision-model-tab>span{font-size:9px;color:var(--accent);font-weight:750}
+.decision-model-tab:hover,.decision-model-tab.active{border-color:var(--purple);background:var(--purple-light);color:var(--accent)}
+.decision-matrix-table{min-width:760px;width:100%;border-collapse:collapse;font-size:11px}
+.decision-matrix-table th,.decision-matrix-table td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.decision-matrix-table thead{background:var(--purple-light);color:var(--ink)}
+.decision-matrix-table th:first-child{text-align:left}
+.decision-matrix-table tbody tr.selected{background:color-mix(in srgb,var(--purple-light) 45%,var(--surface))}
+.decision-matrix-table tbody th button{border:0;background:transparent;color:var(--accent);font:inherit;font-weight:650;cursor:pointer;padding:0;text-align:left}
+.decision-selected-result{margin-top:21px;padding-top:17px;border-top:1px solid var(--line)}
+.decision-selected-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 8px}
+.decision-selected-heading h3{font-size:16px;margin:5px 0;color:var(--ink)}
+.decision-selected-heading p{font-size:11px;color:var(--muted);margin:0}
+.decision-all-reports{margin-top:14px}
+.decision-all-report-list{padding:0 13px 13px}
+.decision-all-report-list>.help-details{margin:8px 0}
+.decision-matrix-body>.warning{margin-top:15px}
+@media(max-width:700px){.decision-selected-heading{align-items:flex-start;flex-direction:column}.decision-model-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.decision-model-tab{min-width:0;justify-content:flex-start}}

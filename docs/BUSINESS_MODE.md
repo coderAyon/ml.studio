@@ -1,20 +1,20 @@
-# Business analysis workspace — 29 October 2026
+# Business analysis workspace
 
-Business mode is a real offline, single-table BI workspace inside the existing Qt WebEngine application. Choose **Business analysis** under Workspace mode in the sidebar. Choose **Machine learning** to return to the preceding ML page without replacing the dataset, graph or fitted model. Fresh preferences default to ML; the selected mode persists locally. Dataset name, row/column counts and its remove action now appear immediately below the ML Studio brand in both modes. Removing the workspace dataset retains the source file and uses the existing confirmation.
+Choose **Business analysis** in the sidebar to work on the active dataset offline. Choose **Machine learning** to return to the preceding ML page. Workspace shows the dataset name, dimensions and remove action.
 
 ## Use it
 
-1. Import CSV/dense ARFF with the existing importer, or open a project.
-2. Enable Business analysis and open **Report setup**.
-3. Choose the measurement and calculation. Count means all matching records; other choices include sum, mean, median, min, max and distinct nonmissing values. Select segment/date/pivot/customer fields when useful. Business meaning is explicitly assigned by the user; the software does not assume an ID is revenue or guess currency.
-4. Add optional AND filters/date range, then **Build business report**. Every page shares that filter context. Clicking a segment filters the report; remove chips or Clear filters to restore it.
-5. Review evidence or export. **Save project** includes the original typed dataset snapshot, approved cleaning log and report configuration. **Save report definition** stores configuration only, and opening it recalculates against the active dataset. Calculated outputs are invalidated when the dataset revision changes.
+1. Import a CSV, TSV, Excel, dense ARFF or JSON dataset, or open a saved project. **Overview → Calculate overview** starts with a record count.
+2. In **Report setup**, choose a calculation and a measure. For revenue and profit, choose **Sum** and select the revenue and cost columns. Set an optional customer ID to count distinct customers. Applied results appear alongside the settings.
+3. Open an analysis and apply its settings there. **Segments & Pareto** ranks groups. **Time trends** chooses a date column and calendar interval. **Change drivers** has its own grouping field, date and interval. **Pivot table** has independent row and column fields. **Targets & what-if** accepts a target and percentage change. Edits on another page stay in draft until applied there.
+4. **Drill-down** filters matching records across the report. Add or remove conditions and click **Apply filters**. A filter with zero matches clears the previous rows and returns an empty report. Selecting a segment bar applies that filter immediately. The optional inclusive UTC start and end dates in **Time trends** also apply across the report.
+5. **Reports & exports** saves the report definition, project, offline HTML and calculated CSVs. A saved definition recalculates against the active data. A project also restores the dataset and the per-page settings. Importing a different dataset starts a fresh report.
 
 ## Implemented coverage
 
 | Area | Actual behavior |
 |---|---|
-| Mode and navigation | Eight business routes: Overview, Report setup, Segments & Pareto, Time trends, Pivot table, Targets & what-if, Drill-down, Reports & exports. Existing dataset/preparation/charts/workflow tools remain linked; ML mode restores the existing navigation. |
+| Mode and navigation | Nine business pages with separate controls, actions and results. Shared dataset, preparation, charts and workflow tools are also accessible. |
 | Data connection and preparation | Shared CSV options/dense ARFF/project import; existing column profiles, missing/outlier evidence, preview/apply/undo/redo and source protection. Independent table joins/concatenation are available through existing workflow nodes. Business reports analyze the active workspace table, not an implicit relational model. |
 | Measures/KPIs | Count, sum, mean, median, min, max, distinct; filtered record count, observed/finite measurement rows, missing/infinite counts, selected customer/entity count, explicitly mapped paired revenue/cost/profit/margin. No executable expression evaluation. |
 | Filters | Up to eight AND conditions: equality/inequality, literal case-insensitive contains, numeric >/>=/</<=, missing/present, plus optional inclusive UTC calendar date bounds. Null group drill-down uses missing semantics; a literal `(missing)` group remains distinct. |
@@ -23,7 +23,7 @@ Business mode is a real offline, single-table BI workspace inside the existing Q
 | Pivot | Two explicit dimensions and selected aggregation; preserves missing groups, distinguishes undefined numeric cells from absent count cells. Up to 100 row groups / 30 heading groups; distinct counts are not advertised as additive totals. |
 | Targets/scenario | Target value, gap, attainment for positive targets, arithmetic -100% to +1000% sensitivity to selected metric. Zero denominators and all-missing measures stay undefined. A scenario is not a forecast, calibrated confidence interval, causal intervention or promised business outcome. |
 | Drill-down | Up to 200 filtered source records and 30 columns in preview, with active row positions. Full filtered CSV preserves every selected row and all columns within the business input bounds. |
-| Sharing/replay | Offline escaped HTML with settings/KPI/evidence tables; KPI, segment, trend, pivot and full filtered-data CSV. Atomic destination writes and existing protected-path rules. Definition JSON and ordinary project configuration roundtrip. No data is uploaded. |
+| Sharing/replay | Offline escaped HTML with settings/KPI/evidence tables; KPI, segment, trend, change-driver, pivot and full filtered-data CSV. Atomic destination writes and existing protected-path rules. Definition JSON and ordinary project configuration roundtrip. No data is uploaded. |
 | Quality and UX | Real missing/exact-duplicate/infinity counts, explicit preparation link, light/dark and responsive layouts, local background calculation. Field names/category values are escaped in UI and HTML export. |
 
 ## Calculation contract and limits
@@ -32,6 +32,7 @@ Business mode is a real offline, single-table BI workspace inside the existing Q
 - Numeric aggregations exclude missing/infinite measurements. All-missing results remain undefined. Analytical floating-point aggregation avoids integer sum wraparound, but is **not decimal-exact bookkeeping**. Exported underlying data is separate from formatted KPI values.
 - Profit/margin use only rows where both explicitly mapped revenue and cost are finite. Margin uses paired revenue as denominator; zero paired revenue returns undefined. Refunds/negative amounts are retained, not silently deleted.
 - Distinct customer counts exclude missing labels. Count always counts matching records, including those with missing measurements. Filtering never cleans, imputes or versions the underlying dataset.
+- With zero matching records, Count and Distinct are zero. Numeric aggregates and finance ratios are unavailable. The filtered CSV contains its column headers.
 - Dates must be explicit text/datetime values; ambiguous numeric timestamps are rejected. Invalid/missing dates are excluded from trends and counted. Numeric KPIs without date-range filtering still include those rows. Trend comparisons use observed buckets and may compare partial periods.
 - All report results are tied to the immutable active dataset revision. After cleaning, undo/replacement edits or reopening a project, build a fresh report before exporting. Switching display mode alone does not invalidate data or alter ML state.
 - HTML/CSV exports contain private source values and are saved only to the chosen local destination. CSV content is raw data, not a formula execution environment; handle it appropriately when opening untrusted source values in spreadsheet software.
@@ -49,9 +50,10 @@ Official documentation informed the workflow rather than establishing universal 
 
 ## Verification
 
-Production-function tests cover actual totals, paired profit, missing/negative/infinite values, zero denominators, customer counts, filter scope/source positions, missing group labels, calendar gaps, integer sum overflow, invalid settings, export/definition roundtrip and revision invalidation. Native `packaging/verify_business.py` exercises real form controls, mode switching/restoration, clickable segments, all six export types, project reopening, sidebar removal and 48 page/size/theme layouts. The existing root EXE comparison acceptance also runs to check ML behavior after the shell change. Evidence and synthetic fixtures: `examples/business-verified-2026-10-29/`. Synthetic data does not establish business performance or usability superiority.
+Business tests cover KPI arithmetic, period attribution, filter scope and empty results, independent groupings, exact source positions and identifiers, project reopening, legacy settings and export consistency. The native desktop verifier exercises all nine pages, seven aggregations, five calendar intervals, nine filter operators and seven exports. It also checks project reopening, mode switching and source preservation across three window widths and the light, dark and high-contrast themes. Run `python packaging/verify_business.py <temporary-output-directory>` to reproduce it.
+
 ## Change Drivers — 30 October extension
 
-Business mode now includes a separate **Change drivers** navigation destination. Select an explicit measure, Sum/Count, a segment field and date field, then build the report. It aligns each segment across the latest two observed calendar buckets and shows previous/current values and signed contributions. Net change includes all groups; the table/CSV is bounded to30 groups sorted by absolute change. No-observation groups contribute zero; a present group with no finite measurements stays undefined and prevents a misleading complete attribution total. Measure coverage is the percentage of matching records with observed/finite measures.
+Business mode now includes a separate **Change drivers** navigation destination. Select Sum or Count in Report setup. On Change drivers, choose a grouping field, date and comparison interval, then select Compare periods. It aligns each segment across the latest two observed calendar buckets and shows previous/current values and signed contributions. Net change includes all groups; the table/CSV is bounded to 30 groups sorted by absolute change. No-observation groups contribute zero; a present group with no finite measurements stays undefined and prevents a misleading complete attribution total. Measure coverage is the percentage of matching records with observed/finite measures.
 
 Driver CSV column names carry their period labels; offline HTML includes period identities, net-change context and the interpretation note. Contributions describe arithmetic changes, not causes or forecasts. Periods may be nonadjacent or partial. Existing filters, definitions, projects, exports and the ML workspace remain available. The source launcher loads these updates; older frozen bundles require a separate rebuild.

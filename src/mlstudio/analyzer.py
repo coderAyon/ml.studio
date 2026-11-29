@@ -95,6 +95,18 @@ def profile(frame: pd.DataFrame, _outlier_masks=None) -> dict:
                 "bytes": int(s.memory_usage(index=False, deep=True)),
                 "examples": [str(v)[:180] for v in s.dropna().drop_duplicates().head(4)],
                 "kind": "Boolean" if pd.api.types.is_bool_dtype(s) else "Numeric" if pd.api.types.is_numeric_dtype(s) else "Date / time" if pd.api.types.is_datetime64_any_dtype(s) else "Text / category"}
+        name_tokens = str(c).lower().replace("-", "_").split("_")
+        if present > 1 and item["unique"] == present and any(token in {"id", "uuid", "identifier"} for token in name_tokens):
+            item["role_hint"] = "Likely identifier"
+        elif item["kind"] == "Date / time":
+            item["role_hint"] = "Date / time"
+        elif item["kind"] == "Text / category":
+            sample = s.dropna().head(20).astype(str)
+            looks_dated = len(sample) and sample.str.match(r"^\d{4}-\d\d-\d\d(?:$|[ T])").all()
+            item["role_hint"] = ("Likely date / time" if looks_dated else
+                                 "Category" if item["unique"] <= 50 else "Text")
+        else:
+            item["role_hint"] = "Numeric feature" if item["kind"] == "Numeric" else "Boolean feature"
         if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
             finite=s.replace([float("inf"),float("-inf")],float("nan"))
             item.update(finite=int(finite.notna().sum()), infinite=int(s.isin([float('inf'),float('-inf')]).sum()), zero=int((finite==0).sum()), negative=int((finite<0).sum()))

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -24,6 +25,10 @@ MAX_NOTEBOOK_OUTPUT_BYTES = 8 * 1024 * 1024
 MAX_CELL_OUTPUT_BYTES = 1_500_000
 MAX_PROTOCOL_BYTES = 4 * 1024 * 1024
 PACKAGE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+PACKAGE_CELL_PATTERN = re.compile(
+    r"\s*(?:[!%]\s*)?(?:(?:python|python3)\s+-m\s+)?pip(?:3)?\s+install(?:\s+(.*?))?\s*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
 PACKAGE_INSTALL_TIMEOUT_SECONDS = 15 * 60
 
 
@@ -35,6 +40,22 @@ def validate_package_name(package_name):
     if not PACKAGE_NAME_PATTERN.fullmatch(package_name):
         raise ValueError("Use one package name only (letters, numbers, dots, underscores or hyphens). Version pins and URLs are not supported here.")
     return package_name
+
+
+def package_install_from_cell(source):
+    """Return one validated package name for a supported notebook install cell."""
+    if not isinstance(source, str):
+        return None
+    match = PACKAGE_CELL_PATTERN.fullmatch(source)
+    if not match:
+        return None
+    try:
+        arguments = shlex.split(match.group(1) or "")
+    except ValueError as exc:
+        raise ValueError("Could not read the package name. Use a cell such as `!pip install seaborn`.") from exc
+    if len(arguments) != 1:
+        raise ValueError("Install one plain package name per cell, for example `!pip install seaborn`. Version pins, URLs and pip flags are not supported.")
+    return validate_package_name(arguments[0])
 
 
 def install_python_package(package_name, timeout=PACKAGE_INSTALL_TIMEOUT_SECONDS):
@@ -132,6 +153,11 @@ def new_cell(cell_type="code", source=""):
             "outputs": [], "execution_count": None}
 
 
+def valid_cell_id(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 64
+            and all(char in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in value))
+
+
 def validate_cells(cells):
     """Validate editable notebook content; never trust output HTML from a notebook."""
     if not isinstance(cells, list) or not 1 <= len(cells) <= MAX_NOTEBOOK_CELLS:
@@ -145,7 +171,7 @@ def validate_cells(cells):
             raise ValueError("Only Python code and Markdown note cells are supported.")
         if not isinstance(source, str) or len(source) > MAX_CELL_CHARS:
             raise ValueError("Each cell must contain at most 100,000 characters.")
-        if not isinstance(cell_id, str) or not 1 <= len(cell_id) <= 64 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in cell_id):
+        if not valid_cell_id(cell_id):
             raise ValueError("A notebook cell has an invalid identifier.")
         if cell_id in ids:
             raise ValueError("Notebook cell identifiers must be unique.")
@@ -190,7 +216,7 @@ def decode_ipynb(raw):
         raise ValueError(f"A notebook can contain at most {MAX_NOTEBOOK_CELLS} cells.")
     if not document["cells"]:
         return [new_cell()]
-    cells = []
+    cells, seen_ids = [], set()
     for item in document["cells"]:
         if not isinstance(item, dict) or item.get("cell_type") not in {"code", "markdown"}:
             raise ValueError("Only Python code and Markdown note cells can be imported.")
@@ -199,7 +225,14 @@ def decode_ipynb(raw):
             source = "".join(source)
         if not isinstance(source, str):
             raise ValueError("A notebook cell contains invalid source text.")
-        cells.append(new_cell(item["cell_type"], source))
+        cell = new_cell(item["cell_type"], source)
+        cell_id = item.get("id")
+        if valid_cell_id(cell_id) and cell_id not in seen_ids:
+            cell["id"] = cell_id
+        while cell["id"] in seen_ids:
+            cell["id"] = new_cell()["id"]
+        seen_ids.add(cell["id"])
+        cells.append(cell)
     return validate_cells(cells)
 
 
@@ -208,7 +241,7 @@ def encode_ipynb(cells):
     notebook_cells = []
     for cell in safe:
         if cell["type"] == "markdown":
-            notebook_cells.append({"cell_type": "markdown", "metadata": {},
+            notebook_cells.append({"cell_type": "markdown", "id": cell["id"], "metadata": {},
                                    "source": cell["source"].splitlines(keepends=True)})
             continue
         outputs = []
@@ -228,7 +261,7 @@ def encode_ipynb(cells):
             elif kind == "image":
                 outputs.append({"output_type": "display_data", "metadata": {},
                                 "data": {"image/png": output["data"], "text/plain": [output.get("alt", "Python plot")]}})
-        notebook_cells.append({"cell_type": "code", "execution_count": cell["execution_count"],
+        notebook_cells.append({"cell_type": "code", "id": cell["id"], "execution_count": cell["execution_count"],
                                "metadata": {}, "outputs": outputs,
                                "source": cell["source"].splitlines(keepends=True)})
     return {"cells": notebook_cells,

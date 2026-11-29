@@ -40,11 +40,12 @@ def test_table_markers_follow_positions_across_sort_filter_and_pages(tmp_path):
     assert {m['row'] for m in result['outlier_marks']}=={30,71}
 
 
-def test_boxplot_and_scatter_label_extreme_values():
+def test_boxplot_flags_extreme_values_and_scatter_labels_their_rows():
     f=fixture()
     result,fig=build_chart(f,{'kind':'box','columns':['length']})
     assert result['outliers']['count']==2
-    assert '200' in [t.get_text() for t in fig.axes[0].texts]
+    assert result['outliers']['preview']['data'][0][1]==200.
+    assert any('above scale' in t.get_text() for t in fig.axes[0].texts)
     result,fig=build_chart(f,{'kind':'scatter','columns':['width','length']})
     assert any('200' in t.get_text() and 'Row 59' in t.get_text() for t in fig.axes[0].texts)
 

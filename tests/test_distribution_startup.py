@@ -1,10 +1,50 @@
 """Frozen startup must dispatch the real helper without Python/script dependencies."""
 import sys
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from mlstudio import startup
+
+
+def test_empty_workspace_can_publish_without_importing_sklearn(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, 'PYTHONPATH': str(root / 'src'), 'QT_QPA_PLATFORM': 'offscreen'}
+    program = """
+import sys
+from PySide6.QtWidgets import QApplication
+from mlstudio.desktop import ModernWindow
+app = QApplication([])
+window = ModernWindow(sys.argv[1])
+snapshot = window.bridge.snapshot()
+assert 'Linear Regression' in snapshot['algorithms']
+assert snapshot['parameter_specs']['KNN']['n_neighbors']['default'] == 5
+assert 'sklearn' not in sys.modules, 'Learners were imported before workspace readiness'
+window.close()
+"""
+    result = subprocess.run([sys.executable, '-B', '-c', program, str(tmp_path)],
+                            env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_model_setting_defaults_match_the_locked_estimators():
+    from mlstudio.model_settings import parameter_specs, model_parameters
+    from mlstudio.training import ALGORITHMS
+
+    editable = {'n_neighbors', 'max_depth', 'n_estimators', 'C', 'alpha', 'l1_ratio'}
+    for name, estimator in ALGORITHMS.items():
+        overrides = model_parameters(name)
+        defaults = estimator().get_params()
+        expected = {key: defaults[key] for key in editable & defaults.keys()}
+        if 'max_iter' in overrides:
+            expected.pop('l1_ratio', None)
+            expected.update({key: overrides[key] for key in ('max_iter', 'hidden_layer_sizes')
+                             if key in overrides})
+        if name in {'Random Forest', 'Random Forest Regressor'}:
+            expected.update({key: defaults[key] for key in ('min_samples_split', 'min_samples_leaf')})
+        assert {key: spec['default'] for key, spec in parameter_specs(name).items()} == expected
 
 
 def test_frozen_splash_command_uses_bundled_entrypoint(monkeypatch, tmp_path):
@@ -91,7 +131,7 @@ def test_splash_waits_for_readiness_but_does_not_add_a_fixed_startup_delay(monke
 
     app = QApplication.instance() or QApplication([])
     splash = launch_splash.LaunchSplash(reduced_motion=True)
-    clock = [1.0]
+    clock = [splash.minimum_visible_seconds / 2]
     monkeypatch.setattr(launch_splash.time, 'monotonic', lambda: clock[0])
     splash.started = 0.0
     splash.messages.put('ready')

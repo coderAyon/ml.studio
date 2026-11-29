@@ -1,5 +1,6 @@
 """Offline embedded web presentation over the existing desktop application engine."""
 import base64
+import copy
 import io
 import json
 import logging
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QFileDialog, QApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineUrlRequestInterceptor, QWebEngineScript
@@ -16,23 +18,40 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from . import __version__
 from .branding import app_icon
-from .analyzer import profile
+from .analyzer import analyze, profile
 from .app import MainWindow, THEME
 from .data import Transformation
 from .workflow import Graph, PORTS
 from .guidance import visual_summary, preprocessing_plan, explain_comparison
-from .training import REGRESSION
+from .training import REGRESSION, TRAINING_LIMITS
 from .research_controller import ResearchCoordinator
 from .jobs import JobCancelled
 from .code_lab import (MAX_CELL_CHARS, MAX_CELL_OUTPUT_BYTES, MAX_NOTEBOOK_OUTPUT_BYTES,
                        NotebookKernel, bounded_outputs, decode_ipynb, new_cell,
                        install_python_package, output_bytes, validate_cells,
-                       validate_package_name, write_ipynb)
+                       package_install_from_cell, validate_package_name, write_ipynb)
 from .code_project import (create_project_workspace, export_project_bundle,
                            open_local_project_notebook, open_project_bundle,
                            project_artifacts, save_local_project_notebook)
 
 ASSETS = Path(__file__).parent / "web"
+
+
+def _class_labels_for_web(actual, predicted):
+    # Keep integer class IDs exact across the JSON to JavaScript boundary.
+    return tuple(str(label) if label is not None else None for label in (actual, predicted))
+
+
+def _evaluation_for_web(result):
+    metadata = result.get('metadata') or {}
+    evidence = metadata.get('diagnostics') or {}
+    if evidence.get('task') != 'classification':
+        return result
+    records = []
+    for row in evidence.get('records', ()):
+        actual, predicted = _class_labels_for_web(row['actual'], row['predicted'])
+        records.append({**row, 'actual': actual, 'predicted': predicted})
+    return {**result, 'metadata': {**metadata, 'diagnostics': {**evidence, 'records': records}}}
 
 
 def allowed_url(url: QUrl) -> bool:
@@ -80,9 +99,12 @@ class StudioBridge(QObject):
         self.clustering_key = None
         self._cache_key = None
         self._cache = None
+        self._visual_summary_cache = None
+        self._distribution_cache = None
         self.last_status = "Your workspace is ready."
         self.events = []
         self.comparison_start = None
+        self.model_lab_completion = {"revision": 0, "run_ids": []}
         self._guidance_key = None
         self._guidance = None
         self.visual_choices = {}
@@ -94,15 +116,20 @@ class StudioBridge(QObject):
         self.visual_figures = {}
         self.visual_request_key = None
         self.preprocess_key = None
+        self.loaded_recipe = None
+        self.recipe_preview = None
         self.preprocess_detail = self.preprocess_preview = None
+        self.preprocess_completed = []
         self.training_preview = None
         self.training_comparison = None
         self.preparation_context = None
         self.dataset_visual_result = self.dataset_visual_figure = self.dataset_visual_key = None
         self.code_cells = [new_cell()]
         self.code_kernel = NotebookKernel()
+        self.code_default_directory = self.code_kernel.working_directory
         self.code_installation = None
         self.code_project = None
+        self.code_imported_file = None
         self.code_projects_root = controller.directory / "code-lab-projects"
         controller.error_handler = lambda message:self.announce(message,"error")
         controller.statusBar().messageChanged.connect(self.on_status)
@@ -115,20 +142,31 @@ class StudioBridge(QObject):
         self.comparison_tools=ComparisonTools(self)
         from .business_controller import BusinessWorkspace
         self.business=BusinessWorkspace(self)
+        self.toolkits = None
 
     def on_status(self, message):
+        if message == 'Operation cancelled':
+            self.flow.on_cancelled()
         if message == 'Operation cancelled' and self._table_pending is not None:
             self._table_cancelled_key = self._table_pending
             self._table_pending = None
         if message == 'Operation cancelled' and self.code_installation and self.code_installation.get("status") == "installing":
-            self.code_installation = {"status": "cancelled", "package": self.code_installation.get("package"),
-                                      "output": "Installation was cancelled. Pip may have installed some files before stopping; check the environment before retrying."}
+            previous = self.code_installation
+            detail = "Installation was cancelled. Pip may have installed some files before stopping; check the environment before retrying."
+            self.code_installation = {"status": "cancelled", "package": previous.get("package"), "output": detail}
+            cell = next((item for item in self.code_cells if item["id"] == previous.get("cell_id")), None)
+            if cell:
+                cell["outputs"], cell["execution_count"] = [{"kind": "package_install", "status": "cancelled",
+                    "package": previous.get("package"), "text": detail, "needs_restart": False}], None
+            self._save_local_code_project()
+            self.publish()
         self.last_status = message
         self.events.append(message)
         self.events = self.events[-15:]
         QTimer.singleShot(0, self.publish)
 
     def dataset_state(self):
+        from .preparation_options import assert_evaluation_ready
         controller = self.controller
         if controller.dataset is None:
             return None
@@ -143,14 +181,21 @@ class StudioBridge(QObject):
             missing_cells=summary['total_cells']-sum(field['present'] for field in summary['fields'])
             numeric = frame.select_dtypes(include="number")
             distribution = None
-            populated = [c for c in numeric if numeric[c].notna().any()]
-            if populated:
-                column = populated[0]
-                finite = numeric[column].replace([float("inf"),float("-inf")],float("nan")).dropna()
-                counts = pd.cut(finite, bins=14, duplicates="drop").value_counts(sort=False) if not finite.empty else pd.Series(dtype=int)
-                distribution = {"column": column, "values": counts.tolist()}
+            if self._distribution_cache and self._distribution_cache[0]==key:
+                distribution=self._distribution_cache[1]
+            else:
+                populated = [c for c in numeric if numeric[c].notna().any()]
+                if populated:
+                    column = populated[0]
+                    finite = numeric[column].replace([float("inf"),float("-inf")],float("nan")).dropna()
+                    counts = pd.cut(finite, bins=14, duplicates="drop").value_counts(sort=False) if not finite.empty else pd.Series(dtype=int)
+                    distribution = {"column": column, "values": counts.tolist()}
+            visual_key=tuple(sorted(self.visual_choices.items()))
+            visuals=(self._visual_summary_cache[2] if self._visual_summary_cache and
+                     self._visual_summary_cache[:2]==(key,visual_key) else visual_summary(frame,**self.visual_choices))
             self._cache = {
                 **summary, "name": Path(controller.source).name, "source": str(controller.source),
+                'worksheet':controller.import_options.get('sheet_name'),
                 'instance_key':str(id(controller.dataset)),
                 'outlier_rows':outlier_rows,'outlier_cells':outlier_cells,
                 "version": controller.dataset.index, "revision_id": controller.dataset.revision_id,
@@ -159,9 +204,10 @@ class StudioBridge(QObject):
                 "duplicates": summary['duplicate_rows'],
                 "distribution": distribution,
                 "transformations": controller.dataset.log[:controller.dataset.index],
+                "exploratory_preprocessing": assert_evaluation_ready(controller.dataset, allow_exploratory=True),
                 "can_undo": controller.dataset.index > 0,
                 "can_redo": controller.dataset.index < len(controller.dataset.versions) - 1,
-                "visuals": visual_summary(frame, **self.visual_choices),
+                "visuals": visuals,
             }
             self._cache_key = key
             if self._chart_key != key:self.chart = ""
@@ -204,6 +250,9 @@ class StudioBridge(QObject):
         return result
 
     def snapshot(self):
+        from .dataset_recipe import OPERATIONS
+        from .model_settings import searchable_algorithms
+        from .clustering import CLUSTER_METHODS
         controller = self.controller
         request_key = controller.dataset.revision_id if controller.dataset else None
         target = controller.target.currentText()
@@ -221,6 +270,7 @@ class StudioBridge(QObject):
             self.dataset_visual_key = request_key
         if self.preprocess_key != request_key:
             self.preprocess_detail = self.preprocess_preview = None
+            self.recipe_preview = None
             self.training_preview = None
             self.training_comparison = None
             self.preprocess_key = request_key
@@ -234,7 +284,11 @@ class StudioBridge(QObject):
             self.lab_result = self.lab_figure = self.lab_key = None
         if self.clustering_key != (controller.dataset.revision_id if controller.dataset else None):
             self.clustering_result = None
-        records = [{"created": t, "algorithm": a, "result": json.loads(r)} for t, a, r in controller.store.history()]
+        records = [
+            {"id": item["id"], "created": item["created"], "algorithm": item["algorithm"],
+             "result": _evaluation_for_web(json.loads(item["result"]))}
+            for item in controller.store.history_with_ids()
+        ]
         dataset = self.dataset_state()
         key = (self._cache_key, target, task)
         if dataset and key != self._guidance_key:
@@ -247,16 +301,23 @@ class StudioBridge(QObject):
             "recovery_available": (controller.directory / 'workspace-recovery.mlstudio.json').is_file(),
             "dataset": dataset, "issues": [asdict(issue) for issue in controller.issues],
             "experiments": records[:100], "experiment_count": len(records),
-            "model": {"metrics": controller.result.metrics, "metadata": controller.result.metadata} if controller.result else None,
+            "model": _evaluation_for_web({"metrics": controller.result.metrics,
+                                          "metadata": controller.result.metadata}) if controller.result else None,
             "result_brief":self.result_brief(),
             "target": controller.target.currentText(), "algorithm": controller.algorithm.currentText(),
             "algorithms": [controller.algorithm.itemText(i) for i in range(controller.algorithm.count())],
             "regression_algorithms":sorted(REGRESSION),
+            "training_limits":TRAINING_LIMITS,
             "parameter_specs":self.parameter_specs(),
+            "searchable_algorithms": searchable_algorithms(),
+            "clustering_algorithms": list(CLUSTER_METHODS),
             "workflow": {"nodes": controller.canvas.snapshot().nodes, "edges": controller.canvas.graph.edges},
             "storage": str(controller.directory), "chart": self.chart,
+            "recent_files": controller.store.recent(),
+            "recipe": {"preview": self.recipe_preview, "loaded": self.loaded_recipe, "catalog": OPERATIONS},
             "preview": self.preview, "events": self.events,
             "comparison": comparison,
+            "model_lab_completion": self.model_lab_completion,
             "guidance": self._guidance if dataset else None,
             "comparison_explanation": explain_comparison(comparison, task),
             "research": self.research.state(),
@@ -265,15 +326,18 @@ class StudioBridge(QObject):
             "row_detail": self.row_detail if dataset else None,
             "visual_requests": {"review":self.visual_review,"results":self.visual_results,"batch":self.visual_batch},
             "preprocessing": {"detail":self.preprocess_detail,"preview":self.preprocess_preview,"training_preview":self.training_preview,"comparison":self.training_comparison,
+                              "completed":[item for item in self.preprocess_completed if dataset and item.get('instance_key')==dataset.get('instance_key')],
                               "preparation":self.training_preparation()},
             "dataset_visuals": self.dataset_visual_result,
             "predictions":self.predictions.state(),
             "flow":self.flow.state(),
             **self.comparison_tools.state(),
             "business":self.business.state(),
+            "toolkits": self.toolkits.state() if self.toolkits else None,
             "code_lab": {"cells": self.code_cells, "kernel_running": self.code_kernel.running,
                          "can_install_packages": not getattr(sys, "frozen", False),
                          "installation": self.code_installation,
+                         "imported_file": self.code_imported_file,
                          "can_create_project": controller.dataset is not None,
                          "project": ({**{key: value for key, value in self.code_project.items() if key != "cells"},
                                       "artifacts": project_artifacts(self.code_project)}
@@ -292,6 +356,22 @@ class StudioBridge(QObject):
     def announce(self, message, kind="success"):
         self.notice.emit(json.dumps({"kind": kind, "message": message}))
 
+    def model_lab_completed(self, run_ids):
+        self.model_lab_completion = {"revision": self.model_lab_completion["revision"] + 1,
+                                     "run_ids": run_ids}
+
+    @Slot(int, bool, result=str)
+    def runHoldout(self, experiment_id, classification):
+        try:
+            rows = self.controller.store.holdout_predictions(experiment_id) if experiment_id > 0 else None
+            if rows is not None and classification:
+                rows = [[position, *_class_labels_for_web(actual, predicted)]
+                        for position, actual, predicted in rows]
+            return json.dumps({"rows": rows}, allow_nan=False)
+        except Exception:
+            logging.exception("Could not read saved holdout predictions")
+            return json.dumps({"error": "Saved predictions could not be read."})
+
     def result_brief(self):
         if self.controller.result is None:return None
         from .result_brief import result_brief
@@ -300,7 +380,7 @@ class StudioBridge(QObject):
         return brief
 
     def training_preparation(self):
-        from .training_prep import validate_preparation
+        from .preparation_options import validate_preparation
         return validate_preparation(getattr(self.controller,'preparation',None))
 
     def parameter_specs(self):
@@ -352,6 +432,11 @@ class StudioBridge(QObject):
                 available = max(128, MAX_NOTEBOOK_OUTPUT_BYTES - 64 * 1024 - total)
                 result["outputs"] = bounded_outputs(result.get("outputs", []), min(MAX_CELL_OUTPUT_BYTES, available))
                 self._set_code_result(cells[cell_id], result)
+                package_output = next((item for item in result["outputs"] if item.get("kind") == "package_install"), None)
+                if package_output:
+                    self.code_installation = {"status": package_output["status"],
+                        "package": package_output["package"], "output": package_output.get("text", ""),
+                        "needs_restart": package_output.get("needs_restart", False), "cell_id": cell_id}
                 total += output_bytes(result["outputs"])
                 failures += not result.get("ok", False)
         self.last_status = f"Notebook run complete · {len(results)} code cell(s) · {failures} error(s)"
@@ -370,6 +455,44 @@ class StudioBridge(QObject):
         except Exception:
             logging.exception("Could not autosave the local Code Lab project notebook")
             self.announce("Notebook cells ran, but the local project notebook could not be saved. Use Save project ZIP and review the path.", "error")
+
+    def _start_code_package_install(self, package, cell=None, source=None):
+        cell_id = cell.get("id") if cell else None
+        self.code_installation = {"status": "installing", "package": package, "output": "", "cell_id": cell_id}
+        if cell is not None:
+            cell["source"] = source
+            cell["outputs"], cell["execution_count"] = [{
+                "kind": "package_install", "status": "installing", "package": package,
+                "text": "Installation is running in ML Studio's Python environment.", "needs_restart": False,
+            }], None
+
+        def installed(result):
+            needs_restart = bool(result.get("ok") and self.code_kernel.running)
+            status = "installed" if result.get("ok") else "failed"
+            self.code_installation = {**result, "status": status, "needs_restart": needs_restart,
+                                      "cell_id": cell_id}
+            output = {"kind": "package_install", "status": status, "package": package,
+                      "text": result.get("output", ""), "needs_restart": needs_restart}
+            active_cell = next((item for item in self.code_cells if item["id"] == cell_id), None)
+            if active_cell:
+                active_cell["outputs"], active_cell["execution_count"] = [output], None
+            if result.get("ok"):
+                detail = f"{package} installed. Restart the Code Lab kernel to load it." if needs_restart else f"{package} installed and will load when the kernel starts."
+                self.announce(detail)
+            else:
+                self.announce(f"Could not install {package}. Review the pip output and try again.", "error")
+            self._save_local_code_project()
+            self.publish()
+
+        def run_install():
+            try:
+                return install_python_package(package)
+            except JobCancelled:
+                raise
+            except Exception as exc:
+                return {"ok": False, "package": package, "output": f"{type(exc).__name__}: {exc}"}
+
+        self.controller.background(run_install, installed, f"Installing {package} into ML Studio…")
 
     def code_command(self, action, data):
         if action == "code_project_create":
@@ -393,6 +516,7 @@ class StudioBridge(QObject):
                 self.code_kernel.set_working_directory(project["directory"])
                 self.code_cells = project.pop("cells")
                 self.code_project = project
+                self.code_imported_file = None
                 self.announce(f"Created {project['name']} with a private dataset snapshot. Review the notebook cells, then choose Run.")
                 self.publish()
 
@@ -408,11 +532,31 @@ class StudioBridge(QObject):
                 self.code_kernel.set_working_directory(project["directory"])
                 self.code_cells = project.pop("cells")
                 self.code_project = project
+                self.code_imported_file = {"name": Path(path).name, "kind": "Project ZIP"}
                 self.announce(f"Opened {project['name']}. Dataset and notebook are local; no cell was run.")
                 self.publish()
 
             self.controller.background(lambda: open_project_bundle(path, self.code_projects_root), opened,
                                        "Checking and opening the local project bundle…")
+            return
+        if action == "code_remove_imported_file":
+            imported = self.code_imported_file
+            if not imported:
+                return
+            answer = QMessageBox.question(
+                self.parent(), "Remove imported file from Code Lab?",
+                f"Remove {imported['name']} from Code Lab? This clears its notebook cells and kernel variables. The original file on disk will not be deleted.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.code_kernel.restart()
+            self.code_kernel.set_working_directory(self.code_default_directory)
+            self.code_cells = [new_cell()]
+            self.code_project = None
+            self.code_imported_file = None
+            self.announce("Removed the imported file from Code Lab. Its original file remains on disk.")
             return
         if action == "code_project_export":
             if not self.code_project:
@@ -472,34 +616,8 @@ class StudioBridge(QObject):
             self.announce("Kernel restarted. Variables were cleared and outputs were reset.")
             return
         if action == "code_install_package":
-            if getattr(sys, "frozen", False):
-                raise ValueError("This packaged application cannot install Python packages. The package must be added to the pinned dependencies and release build.")
             package = validate_package_name(data.get("package"))
-            self.code_installation = {"status": "installing", "package": package, "output": ""}
-
-            def installed(result):
-                if result.get("ok"):
-                    self.code_installation = {**result, "status": "installed",
-                                              "needs_restart": self.code_kernel.running}
-                    detail = (f"{package} installed in the ML Studio Python environment. Restart the Code Lab kernel to load it."
-                              if self.code_kernel.running else f"{package} installed in the ML Studio Python environment.")
-                    self.announce(detail)
-                else:
-                    self.code_installation = {**result, "status": "failed"}
-                    self.announce(f"Could not install {package}. Review the package output and try again.", "error")
-                self.publish()
-
-            def run_install():
-                try:
-                    return install_python_package(package)
-                except JobCancelled:
-                    raise
-                except Exception as exc:
-                    return {"ok": False, "package": package,
-                            "output": f"{type(exc).__name__}: {exc}"}
-
-            self.controller.background(run_install, installed,
-                                       f"Installing {package} into ML Studio…")
+            self._start_code_package_install(package)
             return
         if action == "code_run_cell":
             cell_id, source = data.get("id"), data.get("source")
@@ -512,6 +630,18 @@ class StudioBridge(QObject):
                 raise ValueError("A cell must contain at most 100,000 characters.")
             if cell["type"] != "code":
                 raise ValueError("Only Python code cells can be run.")
+            try:
+                package = package_install_from_cell(source)
+            except ValueError as exc:
+                cell["source"] = source
+                cell["outputs"], cell["execution_count"] = [{"kind": "error", "name": "Package install command",
+                    "text": str(exc), "suggestion": "Use one package name in a cell, such as `!pip install seaborn`."}], None
+                self.announce(str(exc), "error")
+                return
+            if package is not None:
+                cell["outputs"], cell["execution_count"] = [], None
+                self._start_code_package_install(package, cell, source)
+                return
             self.controller.background(lambda: [(cell_id, source, self.code_kernel.execute(source))],
                                        self._code_complete, "Running Python cell locally…")
             return
@@ -527,11 +657,38 @@ class StudioBridge(QObject):
                 results = []
                 used = 0
                 for cell_id, source in work_cells:
-                    result = self.code_kernel.execute(source)
+                    try:
+                        package = package_install_from_cell(source)
+                    except ValueError as exc:
+                        result = {"ok": False, "execution_count": None, "outputs": [{"kind": "error", "name": "Package install command",
+                            "text": str(exc), "suggestion": "Use one package name in a cell, such as `!pip install seaborn`."}]}
+                        package = None
+                        stop = True
+                    else:
+                        stop = False
+                    if package is not None:
+                        try:
+                            installed = install_python_package(package)
+                        except JobCancelled:
+                            raise
+                        except Exception as exc:
+                            installed = {"ok": False, "output": f"{type(exc).__name__}: {exc}"}
+                        result = {"ok": bool(installed.get("ok")), "execution_count": None, "outputs": [{
+                            "kind": "package_install", "status": "installed" if installed.get("ok") else "failed",
+                            "package": package, "text": installed.get("output", ""),
+                            "needs_restart": bool(installed.get("ok") and self.code_kernel.running),
+                        }]}
+                        stop = not result["ok"]
+                    elif stop:
+                        pass
+                    else:
+                        result = self.code_kernel.execute(source)
                     available = max(128, MAX_NOTEBOOK_OUTPUT_BYTES - 64 * 1024 - used)
                     result["outputs"] = bounded_outputs(result.get("outputs", []), min(MAX_CELL_OUTPUT_BYTES, available))
                     used += output_bytes(result["outputs"])
                     results.append((cell_id, source, result))
+                    if stop:
+                        break
                 return {"results": results, "sources": sources}
             def complete(outcome):
                 result_sources = dict(outcome["sources"])
@@ -560,10 +717,12 @@ class StudioBridge(QObject):
                 self.code_kernel.set_working_directory(project["directory"] if project else source_path.parent)
                 self.code_cells = cells
                 self.code_project = project
+                self.code_imported_file = {"name": source_path.name, "kind": "Notebook"}
                 if project:
                     self.announce(f"Opened local project {project['name']}. Dataset and results are available; notebook cells were not run.")
                 else:
                     self.announce(f"Imported {source_path.name}. Existing outputs were ignored; code was not run.")
+                self.publish()
 
             self.controller.background(read_notebook, loaded_notebook, "Opening notebook and checking for its local project data…")
             return
@@ -583,6 +742,8 @@ class StudioBridge(QObject):
         raise ValueError("That Code Lab action is not available.")
 
     def close(self):
+        if self.toolkits:
+            self.toolkits.close()
         self.code_kernel.close()
 
     def remove_dataset(self):
@@ -602,6 +763,8 @@ class StudioBridge(QObject):
         controller.dataset = controller.source = controller.result = None
         controller.active_project_path = None
         controller.preparation = None
+        controller.validation_options = None
+        controller.business_config = {}
         controller.import_options = {}
         controller.issues = []
         controller.table.setModel(None)
@@ -643,8 +806,56 @@ class StudioBridge(QObject):
                 self.publish()
                 return
             appearance_only=action=="preferences" and bool(data) and set(data)<={"theme","reduce_motion"}
-            if controller.busy and not appearance_only:
+            if controller.busy and not appearance_only and action not in {"toolkits_discover", "business_mode"}:
                 raise ValueError("An operation is running. Wait for it to finish.")
+            if action == "open_recent":
+                from .workbench_files import open_recent
+                open_recent(self, data)
+                self.publish()
+                return
+            if action == "rename_model":
+                name = data.get("name")
+                if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+                    raise ValueError("Enter a model name between 1 and 120 characters.")
+                if controller.result is None:
+                    raise ValueError("Train or open a model first.")
+                controller.result.metadata["display_name"] = name.strip()
+                self.publish()
+                return
+            if action in {"recipe_save", "recipe_load", "workflow_definition_save", "workflow_definition_load"}:
+                from .workbench_files import document_command
+                document_command(self, action, data)
+                self.publish()
+                return
+            if action == "recipe_review":
+                from .dataset_recipe import review_recipe
+                if controller.dataset is None:
+                    raise ValueError("Import a dataset first.")
+                frame = controller.dataset.current_view
+                self.snapshot()
+                target = controller.target.currentText()
+                task = "regression" if controller.algorithm.currentText() in REGRESSION else "classification"
+                steps, selected = data.get("steps"), data.get("selected")
+                revision = controller.dataset.revision_id
+                self.recipe_preview = self.preprocess_preview = None
+                def reviewed(result):
+                    self.recipe_preview = {"steps": steps, "selected": selected, "result": result,
+                                           "revision": revision, "target": target, "task": task}
+                self.research._background(lambda: review_recipe(frame, steps, target, task, selected),
+                                           "Preprocessing preview ready.", reviewed)
+                self.publish()
+                return
+            if action == "recipe_apply":
+                self.snapshot()
+                recipe = self.recipe_preview
+                task = "regression" if controller.algorithm.currentText() in REGRESSION else "classification"
+                if not recipe or recipe["selected"] is not None or recipe["steps"] != data.get("steps") or (
+                    recipe["target"], recipe["task"]
+                ) != (controller.target.currentText(), task):
+                    raise ValueError("Preview the complete pipeline with the current settings before applying.")
+                self.preprocess_detail = None
+                self.preprocess_preview = recipe["result"]
+                action = "preprocess_apply"
             if action.startswith("code_"):
                 self.code_command(action, data)
                 if action not in {"code_project_create", "code_project_open", "code_project_export", "code_import"}:
@@ -657,24 +868,56 @@ class StudioBridge(QObject):
                 return
             if action.startswith('business_'):
                 self.business.command(action,data);self.publish();return
+            if action.startswith('toolkits_'):
+                if self.toolkits is None:
+                    from .toolkit_host import ToolkitHost
+                    self.toolkits = ToolkitHost(self)
+                if action != "toolkits_discover":
+                    self.toolkits.command(action, data)
+                self.publish()
+                return
             if action.startswith('prediction_'):
                 self.predictions.command(action,data);self.publish();return
             if action.startswith('flow_'):
                 self.flow.command(action,data);self.publish();return
             if action in {'association_run','association_export','model_diagnostics_build','model_diagnostics_export','model_diagnostics_image','export_arff'}:
                 self.comparison_tools.command(action,data);self.publish();return
+            if action == "delete_experiment":
+                experiment_id = data.get("id")
+                if isinstance(experiment_id, bool) or not isinstance(experiment_id, int) or experiment_id <= 0:
+                    raise ValueError("Choose a saved experiment to delete.")
+                if not controller.store.delete_experiment(experiment_id):
+                    raise ValueError("That saved experiment was already removed or is no longer available.")
+                controller.refresh_history()
+                self.announce("Saved experiment removed from history. The active session model is unchanged.")
+                self.publish()
+                return
             if action in {"simple_train","simple_compare"}:
                 from .training import ALGORITHMS, compare
-                from .training_prep import assert_evaluation_ready,validate_preparation
-                import copy
-                if controller.dataset is not None and controller.dataset.row_count > 20000:
+                from .preparation_options import assert_evaluation_ready,validate_preparation
+                if controller.dataset is not None and controller.dataset.row_count > TRAINING_LIMITS['max_rows']:
                     raise ValueError('Training supports up to 20,000 rows. Choose a reviewed smaller dataset before training; the active data has not changed.')
                 frame=controller.require_data()
                 target=data.get('target');task=data.get('task')
                 if target not in frame or task not in {'classification','regression'}:
                     raise ValueError("Choose what you want to predict and whether it is a category or number.")
-                assert_evaluation_ready(controller.dataset)
+                allow_exploratory=data.get('allow_exploratory_cleaning') is True
+                exploratory_cleaning=assert_evaluation_ready(controller.dataset,allow_exploratory=allow_exploratory)
                 prep=validate_preparation(controller.preparation,frame.columns,target)
+                validation = self.research.holdout_design()
+                prep['excluded'] = list(dict.fromkeys([*prep['excluded'], *self.research.options['excluded']]))
+                if 'features' in data:
+                    features = data['features']
+                    excluded = {target, validation['column'], *prep['excluded']}
+                    available = set(frame.columns) - excluded
+                    if (not isinstance(features, list) or not 1 <= len(features) <= TRAINING_LIMITS['max_inputs']
+                            or any(not isinstance(name, str) or name not in available for name in features)
+                            or len(features) != len(set(features))):
+                        raise ValueError("Choose valid input columns in Model Lab. The outcome and validation columns are reserved.")
+                    chosen = set(features)
+                    prep['excluded'].extend(name for name in frame.columns
+                                            if name in available and name not in chosen)
+                prep=validate_preparation(prep,frame.columns,target)
                 test_size=data.get('test_size',.25)
                 if isinstance(test_size,bool) or not isinstance(test_size,(int,float)) or not .1<=test_size<=.4:
                     raise ValueError("Choose a test share between 10% and 40%.")
@@ -684,7 +927,8 @@ class StudioBridge(QObject):
                 controller.target.setCurrentText(target);controller.algorithm.setCurrentText(algorithm)
                 if action=='simple_train':
                     self.comparison_start=None
-                    controller.train_with_split(test_size=test_size,parameters=data.get('parameters'),tune=data.get('tune',False))
+                    controller.train_with_split(test_size=test_size,parameters=data.get('parameters'),tune=data.get('tune',False),allow_exploratory_cleaning=allow_exploratory,validation=validation,preparation=prep,
+                                                on_complete=lambda experiment_id: self.model_lab_completed([experiment_id]))
                 else:
                     algorithms=data.get('algorithms') or (['Ridge','Decision Tree Regressor','Random Forest Regressor'] if task=='regression' else ['Logistic Regression','Decision Tree','Random Forest'])
                     if not isinstance(algorithms,list) or not 1<=len(algorithms)<=6 or len(set(algorithms))!=len(algorithms) or any(a not in ALGORITHMS or (a in REGRESSION)!=(task=='regression') for a in algorithms):
@@ -692,11 +936,13 @@ class StudioBridge(QObject):
                     self.comparison_start=len(controller.store.history())
                     controller.result=None
                     def complete(results):
-                        for result in results:
-                            controller.store.add(result.metadata['algorithm'],{'metrics':result.metrics,'metadata':result.metadata})
+                        run_ids = [controller.store.add(
+                            result.metadata['algorithm'], {'metrics': result.metrics, 'metadata': result.metadata},
+                            result.holdout_predictions) for result in results]
                         controller.refresh_history()
-                    self.research._background(lambda:compare(frame,target,algorithms,preparation=copy.deepcopy(prep),test_size=test_size),
-                                              "Three starting methods compared on the same split. Results are exploratory.",complete)
+                        self.model_lab_completed(run_ids)
+                    self.research._background(lambda:compare(frame,target,algorithms,preparation=prep,test_size=test_size,exploratory_cleaning=exploratory_cleaning,validation=validation),
+                                              "Models compared on the same holdout split.",complete)
                 self.publish()
                 return
             methods = {
@@ -733,26 +979,98 @@ class StudioBridge(QObject):
             elif action == "preprocess_inspect":
                 self.training_preview=None
                 from .preprocessing import inspect_finding
-                frame=controller.require_data();self.snapshot()
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                frame=controller.dataset.current_view;self.snapshot()
+                key=controller.dataset.revision_id
                 issue=next((i for i in controller.issues if i.id==str(data.get('id'))),None)
                 if issue is None:raise ValueError("Select a current finding to inspect.")
-                self.preprocess_detail=inspect_finding(frame,asdict(issue))
                 position=data.get('row')
                 if position is not None:
-                    from .preprocessing import _finding_mask,_preview
                     if type(position) is not int or not 1<=position<=len(frame):raise ValueError('Choose a valid active row.')
-                    mask,_,_,_=_finding_mask(frame,asdict(issue))
-                    if not mask[position-1]:raise ValueError('This row does not match the selected finding. Refresh the table.')
-                    self.preprocess_detail['preview']=_preview(frame,[position-1],issue.columns)
-                    self.preprocess_detail['preview_note']=f'Selected active row {position}. The count above still covers all matching rows.'
-                if controller.target.currentText() in issue.columns:
-                    self.preprocess_detail['caution'] += " This is the selected outcome column. Changing it changes the labels you are trying to predict; review the source and domain meaning first."
+                issue_data=asdict(issue);target=controller.target.currentText()
+                if data.get('all_outliers') and issue.title=='Potential outliers':
+                    grouped=[item for item in controller.issues if item.title=='Potential outliers']
+                    outlier_columns={column for item in grouped for column in item.columns}
+                    issue_data['columns']=[column for column in frame.columns if column in outlier_columns]
+                    issue_data['count']=sum(int(item.count or 0) for item in grouped)
+                    issue_data['all_columns']=True
+                self.preprocess_detail=self.preprocess_preview=None
+                def inspect():
+                    detail=inspect_finding(frame,issue_data)
+                    if position is not None:
+                        from .preprocessing import _finding_mask,_preview
+                        mask,_,_,_,_=_finding_mask(frame,issue_data)
+                        if not mask[position-1]:raise ValueError('This row does not match the selected finding. Refresh the table.')
+                        detail['preview']=_preview(frame,[position-1],issue.columns)
+                        detail['preview_note']=f'Selected active row {position}. The count above still covers all matching rows.'
+                    if target in issue.columns:
+                        detail['target_column']=True
+                        if issue.title=='Missing values':
+                            detail['actions']=[action for action in detail['actions'] if action!='Fill missing']
+                    return detail
+                def inspected(detail):
+                    if controller.dataset and controller.dataset.revision_id==key:self.preprocess_detail=detail
+                self.research._background(inspect,'Finding evidence is ready.',inspected)
+            elif action == "preprocess_apply_selected":
+                self.training_preview=None
+                from .preprocessing import preview_change
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                operation=data.get('operation')
+                if operation!='Fill missing':raise ValueError('This direct apply action is only available for filling missing values.')
+                dataset=controller.dataset;frame=dataset.current_view;key=dataset.revision_id
+                column=data.get('column','');value=str(data.get('value',''))
+                target=controller.target.currentText();task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
+                if column==target:raise ValueError('Do not fill missing outcome labels automatically; review or remove those rows instead.')
+                def build_selected_preview():
+                    result=preview_change(frame,operation,column,value,target=target,task=task)
+                    if not result.get('summary',{}).get('affected_rows'):
+                        raise ValueError('No missing values were found in this column; nothing was changed.')
+                    return result
+                def apply_selected_preview(result):
+                    if not controller.dataset or controller.dataset.revision_id!=key:return
+                    self.preprocess_preview=result;self.preprocess_key=key
+                    QTimer.singleShot(0,lambda:self.command('preprocess_apply','{}'))
+                self.research._background(build_selected_preview,'Applying the selected fill method…',apply_selected_preview)
+            elif action == "preprocess_bulk_preview":
+                self.training_preview=None
+                from .preprocessing import preview_bulk_change
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                frame=controller.dataset.current_view;self.snapshot();key=controller.dataset.revision_id
+                kind=data.get('kind');operation=data.get('operation','');method=data.get('method','median')
+                target=controller.target.currentText();task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
                 self.preprocess_preview=None
+                def bulk_preview():
+                    return preview_bulk_change(frame,kind,operation,method,target,task)
+                def bulk_previewed(result):
+                    if controller.dataset and controller.dataset.revision_id==key:
+                        self.preprocess_preview=result;self.preprocess_key=key
+                        if data.get('apply_now'):
+                            if not result.get('summary',{}).get('affected_rows'):
+                                self.announce('No matching values remain; nothing was changed.')
+                                return
+                            QTimer.singleShot(0,lambda:self.command('preprocess_apply','{}'))
+                self.research._background(bulk_preview,'Bulk cleaning preview is ready.',bulk_previewed)
             elif action == "preprocess_preview":
                 self.training_preview=None
                 from .preprocessing import preview_change
-                frame=controller.require_data();self.snapshot()
-                self.preprocess_preview=preview_change(frame,data.get('operation'),data.get('column',''),str(data.get('value','')),target=controller.target.currentText(),task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification')
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                frame=controller.dataset.current_view;self.snapshot()
+                key=controller.dataset.revision_id
+                operation,column,value=data.get('operation'),data.get('column',''),str(data.get('value',''))
+                target=controller.target.currentText();task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
+                feature_transforms={"Normalize feature", "De-normalize feature", "Discretize feature", "One-hot encode", "Remove sparse feature", "Remove constant feature"}
+                if operation in feature_transforms and column==target:
+                    raise ValueError("Keep the answer column unchanged. Apply this transformation to an input feature instead.")
+                if operation == "De-normalize feature":
+                    from .preprocessing import _operation_settings, active_normalizations
+                    saved=active_normalizations(controller.dataset.log[:controller.dataset.index]).get(column)
+                    if saved is None or saved != _operation_settings(value):
+                        raise ValueError("No matching active normalization is saved for this feature. Undo or normalize it first.")
+                self.preprocess_preview=None
+                def preview():return preview_change(frame,operation,column,value,target=target,task=task)
+                def previewed(result):
+                    if controller.dataset and controller.dataset.revision_id==key:self.preprocess_preview=result
+                self.research._background(preview,'Before-and-after preview is ready.',previewed)
             elif action == 'cleaning_receipt_export':
                 self.snapshot()
                 p=self.preprocess_preview
@@ -764,24 +1082,93 @@ class StudioBridge(QObject):
                     payload={k:p[k] for k in ['receipt','summary','operation','type_changes']}
                     Path(path).write_text(json.dumps(payload,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf-8')
                     self.announce('Cleaning receipt exported. The proposed change has not been applied.')
-            elif action == "preprocess_cancel":
+            elif action in {"preprocess_cancel", "preprocess_close"}:
                 self.preprocess_preview=None
+                if action == "preprocess_close":
+                    self.preprocess_detail=None
             elif action == "preprocess_apply":
-                frame=controller.require_data()
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                dataset=controller.dataset;frame=dataset.current_view
                 self.snapshot()
-                key=controller.dataset.revision_id
+                key=dataset.revision_id
                 if self.preprocess_key!=key or not self.preprocess_preview:
                     raise ValueError("Preview the change on the current dataset first.")
-                operations=self.preprocess_preview['operations']
-                proposed=frame
-                for op in operations:
-                    proposed=Transformation(**op).preview(proposed)
-                    if proposed.empty:raise ValueError("Keep at least one row and one column.")
-                for op in operations:controller.dataset.apply(Transformation(**op))
-                controller.result=None;self.comparison_start=None;self.preview=None
-                self.preprocess_detail=self.preprocess_preview=None
-                controller.analyze_current()
-                self.announce("Cleaning applied as a new dataset version. Undo is available; your source CSV is preserved.")
+                operations=copy.deepcopy(self.preprocess_preview['operations'])
+                selected_detail=copy.deepcopy(self.preprocess_detail)
+                visual_choices=dict(self.visual_choices)
+                target=controller.target.currentText()
+                task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
+                def apply_and_profile():
+                    import numpy as np
+                    proposed=frame;versions=[]
+                    for payload in operations:
+                        operation=Transformation(**payload)
+                        proposed=operation.preview(proposed)
+                        if proposed.empty:raise ValueError("Keep at least one row and one column.")
+                        versions.append((operation,proposed))
+                    issues=analyze(proposed)
+                    masks={};description=profile(proposed,_outlier_masks=masks)
+                    guidance=preprocessing_plan(proposed,target if target in proposed else '',task,summary=description)
+                    combined=np.zeros(len(proposed),dtype=bool)
+                    for mask in masks.values():np.logical_or(combined,mask,out=combined)
+                    outlier_counts=(int(combined.sum()),sum(f['outliers']['outlier_count'] for f in description['fields']
+                        if f.get('outliers',{}).get('outlier_count') is not None))
+                    visuals=visual_summary(proposed,**visual_choices)
+                    numeric=proposed.select_dtypes(include='number')
+                    populated=[c for c in numeric if numeric[c].notna().any()]
+                    distribution=None
+                    if populated:
+                        column=populated[0]
+                        finite=numeric[column].replace([float('inf'),float('-inf')],float('nan')).dropna()
+                        counts=pd.cut(finite,bins=14,duplicates='drop').value_counts(sort=False) if not finite.empty else pd.Series(dtype=int)
+                        distribution={'column':column,'values':counts.tolist()}
+                    return {'versions':versions,'issues':issues,'description':description,'masks':masks,'guidance':guidance,
+                            'outlier_counts':outlier_counts,'visuals':visuals,'distribution':distribution}
+                def applied(result):
+                    if not controller.dataset or controller.dataset.revision_id!=key:return
+                    bulk_meta=(self.preprocess_preview or {}).get('bulk')
+                    if bulk_meta or selected_detail:
+                        issue_title=bulk_meta.get('title','') if bulk_meta else selected_detail.get('title','')
+                        supported={
+                            'Missing values':{'Fill missing','Drop missing rows'},
+                            'Potential outliers':{'Cap outliers (IQR)','Remove outlier rows (IQR)'},
+                            'Repeated rows':{'Remove duplicates'},
+                            'Surrounding whitespace':{'Trim whitespace'},
+                            'Equivalent category labels':{'Trim whitespace','Lowercase labels'},
+                            'Infinite numeric values':{'Replace infinity with missing'},
+                            'Possibly mixed numeric values':{'Convert to numeric'},
+                        }
+                        applied_operations=set(bulk_meta.get('applied_operations',[])) if bulk_meta else {payload.get('operation') for payload in operations}
+                        if applied_operations & supported.get(issue_title,set()):
+                            columns=([''] if issue_title=='Repeated rows' else (bulk_meta.get('columns') or [])) if bulk_meta else ([''] if issue_title=='Repeated rows' else (selected_detail.get('columns') or ['']))
+                            for column in columns:
+                                still_flagged=any(issue.title==issue_title and (not column or column in issue.columns) for issue in result['issues'])
+                                if still_flagged:continue
+                                entry={'instance_key':str(id(controller.dataset)),'title':issue_title,
+                                       'columns':[column] if column else [],'fixed_by':', '.join(sorted(applied_operations))}
+                                existing=next((item for item in self.preprocess_completed
+                                               if item['instance_key']==entry['instance_key'] and item['title']==entry['title']
+                                               and item.get('columns',[])==entry['columns']),None)
+                                if existing:self.preprocess_completed.remove(existing)
+                                self.preprocess_completed.append(entry)
+                    versions=result['versions']
+                    for index,(operation,proposed) in enumerate(versions):
+                        final=index==len(versions)-1
+                        controller.dataset.apply_precomputed(operation,proposed,
+                            description=result['description'] if final else None,
+                            outlier_masks=result['masks'] if final else None,
+                            outlier_counts=result['outlier_counts'] if final else None)
+                    controller.issues=result['issues'];controller.result=None
+                    self.comparison_start=None;self.preview=None
+                    self.preprocess_detail=self.preprocess_preview=None
+                    revision=controller.dataset.revision_id;choice_key=tuple(sorted(visual_choices.items()))
+                    self._cache_key=None
+                    self._visual_summary_cache=(revision,choice_key,result['visuals'])
+                    self._distribution_cache=(revision,result['distribution'])
+                    controller.refresh_data()
+                    controller.dataset.cache_guidance(controller.target.currentText(),task,result['guidance'])
+                self.research._background(apply_and_profile,
+                    "Cleaning applied as a new version. Undo is available; the original CSV is preserved.",applied)
             elif action == 'result_brief_export':
                 from .result_brief import brief_html
                 content=brief_html(controller.result)
@@ -789,29 +1176,36 @@ class StudioBridge(QObject):
                 if path:controller.protect_output(path);Path(path).write_text(content,encoding='utf-8');self.announce('Result brief exported from the fitted run’s actual evidence.')
             elif action in {"training_preview","training_compare_preview"}:
                 from .flow_engine import FlowEngine,Packet
-                from .training_prep import validate_preparation
-                frame=controller.require_data();self.snapshot()
+                from .preparation_options import validate_preparation
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                frame=controller.dataset.current_view;self.snapshot()
                 if len(frame)>20000 or len(frame.columns)>300:
                     raise ValueError('Preparation preview supports up to 20,000 rows and 300 columns. Use a smaller extract.')
                 plan=validate_preparation(data.get('preparation',{}),frame.columns,controller.target.currentText())
                 target,algorithm=controller.target.currentText(),controller.algorithm.currentText()
+                share = data.get('test_size', .25)
+                if type(share) not in (int, float) or not .1 <= share <= .4:
+                    raise ValueError('Choose a test share between 10% and 40%.')
+                validation = self.research.holdout_design()
+                excluded = self.research.options['excluded']
+                def preview_plan(value):
+                    effective = {**value, 'excluded':list(dict.fromkeys([*value['excluded'], *excluded]))}
+                    return FlowEngine().prepared(Packet(frame,effective),target,algorithm,data,
+                                                 validation=validation,test_size=share)[1]['comparison']
                 self.training_preview=None
                 if action=='training_preview':
-                    def work():return FlowEngine().prepared(Packet(frame,plan),target,algorithm,data)[1]['comparison']
                     def done(value):self.training_preview=value
-                    self.research._background(work,'Preparation preview ready. Your dataset is unchanged.',done)
+                    self.research._background(lambda:preview_plan(plan),'Preparation preview ready. Your dataset is unchanged.',done)
                 else:
                     candidate=validate_preparation(data.get('candidate',{}),frame.columns,target);self.training_comparison=None
                     def work():
-                        engine=FlowEngine()
-                        return {'baseline_plan':plan,'candidate_plan':candidate,'baseline':engine.prepared(Packet(frame,plan),target,algorithm)[1]['comparison'],
-                            'candidate':engine.prepared(Packet(frame,candidate),target,algorithm)[1]['comparison']}
+                        return {'baseline_plan':plan,'candidate_plan':candidate,'baseline':preview_plan(plan),'candidate':preview_plan(candidate)}
                     def done(value):self.training_comparison=value
                     self.research._background(work,'Preparation alternatives compared on the same split. No data or saved plan changed.',done)
             elif action == "training_preparation":
-                from .training_prep import validate_preparation
-                frame=controller.require_data()
-                controller.preparation=validate_preparation(data,frame.columns,controller.target.currentText())
+                from .preparation_options import validate_preparation
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                controller.preparation=validate_preparation(data,controller.dataset.current_view.columns,controller.target.currentText())
                 controller.result=None;self.comparison_start=None
                 self.training_preview=None
                 self.training_comparison=None
@@ -1215,6 +1609,7 @@ class ModernWindow(QMainWindow):
         self.web_page = OfflinePage(self.profile, self.view)
         theme=self.controller.settings.value("referenceTheme","pastel")
         if theme not in {"pastel","contrast","dark"}:theme="pastel"
+        self.web_page.setBackgroundColor(QColor({"pastel":"#e9e5f3","dark":"#12151e","contrast":"#f5f6f9"}[theme]))
         self.update_native_theme(theme)
         boot=QWebEngineScript()
         boot.setName("ML Studio appearance")

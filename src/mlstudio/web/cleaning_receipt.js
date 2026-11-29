@@ -7,11 +7,9 @@ function targetShiftMarkup(s){
 }
 const previewWithoutReceipt = renderPrepPreview;
 renderPrepPreview = function(p) {
- const original = previewWithoutReceipt(p), r = p.receipt;
- if (!r) return original;
- return targetShiftMarkup(r.target_shift)+`<section class="help-details" data-cleaning-receipt><h3>Cleaning Impact Receipt</h3><p class="hint">Review the benefits and costs together before applying.</p><div class="receipt-metrics"><span>Rows retained <b>${r.rows_retained_percent===null?'—':r.rows_retained_percent+'%'}</b></span><span>Missing cells Δ <b>${r.missing_cells_delta}</b></span><span>Duplicate rows Δ <b>${r.duplicate_rows_delta}</b></span></div>${r.column_evidence.map(c=>`<p>${esc(c.column)} · distinct values <strong>${c.distinct_before} → ${c.distinct_after}</strong></p>`).join('')}${r.warnings.map(w=>`<p class="receipt-warning" role="alert">${esc(w)}</p>`).join('')}<p class="hint">${esc(r.interpretation)}</p><button class="button small" data-receipt-export>Export receipt JSON</button><details><summary>Evidence scope</summary><p class="hint">${esc(r.scope)}</p></details></section>${original}`;
+const preview = previewWithoutReceipt(p), shift = p.receipt?.target_shift;
+  if (!shift || !['ready','numeric'].includes(shift.status)) return preview;
+  const lost = shift.removed_classes || [];
+  const warning = lost.length ? `<p class="receipt-warning" role="alert">All rows would be removed for ${lost.map(esc).join(', ')}.</p>` : '';
+  return warning + preview + `<details class="prep-other-action"><summary>Effect on ${esc(shift.target)}</summary>${targetShiftMarkup(shift)}</details>`;
 };
-document.addEventListener('click', e => {
- if (!e.target.closest('[data-receipt-export]')) return;
- cmd('cleaning_receipt_export',{});
-});

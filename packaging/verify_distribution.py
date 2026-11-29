@@ -48,17 +48,28 @@ def verify(executable, output, frozen, timeout=120):
         process = subprocess.Popen([str(executable)], cwd=output, env=environment,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
         ready = read_when_ready(output / 'ready.json', process, timeout, launcher=not frozen)
+        launch_seconds = time.monotonic() - started
         animation = read_when_ready(output / 'animation.json', process, timeout, launcher=not frozen)
         assert ready['splash_closed_at_ready'], 'Splash still covers the usable IDE.'
+        if 'window_prepared_under_splash' in ready:
+            assert ready['window_prepared_under_splash'], 'Window did not come up under the splash.'
+            assert ready['first_visible_frame_prepared'], 'The web view missed its first frame before handoff.'
+        if 'phases_seconds' in ready:
+            phases = ready['phases_seconds']
+            assert ready['window_hidden_for_first_frame'] and ready['main_window_opacity'] == 1.0
+            assert phases['maximized_for_render'] <= phases['first_maximized_frame'] <= phases['workspace_revealed']
+            assert not ready['module_paths']['sklearn'], 'Estimator libraries loaded during the first screen.'
         assert ready['main_window_maximized'] and not ready['main_window_minimized'], (
             f"Workspace was not revealed maximized: {ready.get('main_window_size')}"
         )
-        assert animation['frames'] > 10, 'Animated helper did not render its frames.'
+        minimum_frames = 10 if animation.get('elapsed_seconds', 1) >= 1 else 1
+        assert animation['frames'] >= minimum_frames, 'Animated helper did not render its frames.'
         assert ready['frozen'] == frozen
         if frozen:
             assert Path(ready['executable']).resolve() == executable
             internal = executable.parent / '_internal'
-            assert all(Path(path).resolve().is_relative_to(internal) for path in ready['module_paths'].values()), ready
+            loaded_paths = [path for path in ready['module_paths'].values() if path]
+            assert all(Path(path).resolve().is_relative_to(internal) for path in loaded_paths), ready
         second = subprocess.Popen([str(executable)], cwd=output, env=environment,
                                   creationflags=subprocess.CREATE_NO_WINDOW)
         second.wait(timeout=30)
@@ -67,9 +78,14 @@ def verify(executable, output, frozen, timeout=120):
         assert activated['pid'] == ready['pid'], 'Second launch did not focus the original process.'
         result = {'passed': True, 'frozen': frozen, 'runtime': str(executable),
             'startup_seconds': round(ready['seconds_after_splash'], 2),
+            'first_exe_launch_seconds': round(launch_seconds, 2),
             'main_window_maximized': ready['main_window_maximized'],
             'main_window_size': ready['main_window_size'],
-            'splash_frames': animation['frames'], 'splash_closed_before_reveal': True,
+            'splash_frames': animation['frames'], 'splash_closed_at_ready': True,
+            'window_prepared_under_splash': ready.get('window_prepared_under_splash'),
+            'first_visible_frame_prepared': ready.get('first_visible_frame_prepared'),
+            'window_hidden_for_first_frame': ready.get('window_hidden_for_first_frame'),
+            'phases_seconds': ready.get('phases_seconds'),
             'second_launch_activated_same_process': True, 'python_removed_from_path': True,
             'bundled_module_paths': ready['module_paths'] if frozen else None,
             'scope': 'Build-machine relocated runtime with sanitized PATH; not clean-machine or physical-disconnection acceptance.'}

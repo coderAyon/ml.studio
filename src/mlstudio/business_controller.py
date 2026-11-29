@@ -64,9 +64,16 @@ class BusinessWorkspace:
         if kind=='data':
             _atomic(path,c.require_data().iloc[self.positions].to_csv(index=False));return
         if kind=='summary':
-            table=pd.DataFrame([{'metric':k,'value':v} for k,v in {'records':result['filtered_rows'],
-                'selected_metric':result['metric']['value'],'distinct_customers':result['distinct_customers'],
-                'target_gap':result['target']['gap'],'what_if':result['scenario']['value']}.items()])
+            values = {
+                'records': result['filtered_rows'], 'selected_metric': result['metric']['value'],
+                'distinct_customers': result['distinct_customers'], 'target_value': result['target']['value'],
+                'target_gap': result['target']['gap'], 'target_attainment_percent': result['target']['attainment_percent'],
+                'what_if': result['scenario']['value'],
+            }
+            if result['finance'] is not None:
+                values.update({key: result['finance'][key]
+                               for key in ('revenue', 'cost', 'profit', 'margin_percent', 'paired_rows')})
+            table = pd.DataFrame(values.items(), columns=['metric', 'value'])
         else:
             part=result.get(kind if kind!='trend' else 'trend') if kind!='html' else None
             if kind!='html':

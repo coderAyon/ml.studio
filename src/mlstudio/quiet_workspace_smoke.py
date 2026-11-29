@@ -37,9 +37,9 @@ def run():
         assert js("!!document.querySelector('.scalable-table')")
         capture('workspace-light.png')
         js("studioUI.navigate('preprocessing');true")
-        assert js("document.querySelector('.prep-finding').getBoundingClientRect().height<100&&document.querySelector('.prep-empty').getBoundingClientRect().height<230")
+        assert js("document.querySelector('.prep-finding').getBoundingClientRect().height<100&&!document.querySelector('.prep-review')")
         capture('prepare-compact-light.png')
-        js("prepUI.draft.scaling='minmax';document.querySelector('[data-value-plan]').click();true")
+        js("document.querySelector('[data-prep-section=training]').click();prepUI.draft.scaling='minmax';document.querySelector('[data-value-plan]').click();true")
         wait_for(w,"state.preprocessing.training_preview?.scaling==='minmax'&&!state.busy",timeout=60)
         assert b.training_preview['effects'][0]['before_missing']==1 and b.training_preview['effects'][0]['after_missing']==0
         js("document.getElementById('prep-plan-compare').open=true;document.querySelector('[data-prep-compare]').click();true")

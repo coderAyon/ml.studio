@@ -24,7 +24,7 @@ def run():
         c.source=str(source);c.dataset=DatasetVersions(f);c.issues=analyze(f);c.refresh_data();c.target.setCurrentText('outcome');b.publish()
         js=lambda s:evaluate(w,s)
         wait_for(w,'state.dataset?.rows===80')
-        js("studioUI.navigate('preprocessing');prepUI.draft.scaling='minmax';document.querySelector('[data-value-plan]').click();true")
+        js("studioUI.navigate('preprocessing');document.querySelector('[data-prep-section=training]').click();prepUI.draft.scaling='minmax';document.querySelector('[data-value-plan]').click();true")
         wait_for(w,"!!document.querySelector('.prep-review .value-comparison')")
         js("document.querySelector('.value-row').value='3';document.querySelector('.value-column').value='measurement';document.querySelector('[data-value-refresh]').click();true")
         wait_for(w,"state.preprocessing.training_preview?.selected_row===3")

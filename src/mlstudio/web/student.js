@@ -59,24 +59,7 @@ function studentRename(scope,selector,labels){scope.querySelectorAll(selector).f
 function studentJourney(){const current=['data','preprocessing','analytics','models'].indexOf(view.page);if(current<0)return;const journey=document.createElement('nav');journey.className='student-journey';journey.setAttribute('aria-label','Your learning steps');journey.innerHTML=[['data','Get to know your data'],['preprocessing','Prepare'],['analytics','Explore'],['models','Try a model']].map(([page,label],i)=>`<button data-page="${page}" class="${i===current?'current':''}" ${i===current?'aria-current="step"':''}><span>${i+1}</span><b>${label}</b>${icon('chevron')}</button>`).join('');const heading=content.querySelector(':scope>.page-title');if(heading)heading.after(journey);else content.prepend(journey);}
 function studentQuickHelp(){if(view.page==='home'||view.page==='advanced'||view.page==='results')return;const guide=studentGuide[view.page];if(!guide)return;const help=document.createElement('details');help.className='student-quick-help';help.innerHTML=`<summary>${icon('help')}New here? A quick guide</summary><div><b>${esc(guide.goal)}</b><ol>${guide.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol></div>`;const journey=content.querySelector('.student-journey');if(journey)journey.after(help);}
 function studentFold(scope,selector,label){const element=scope.querySelector(selector);if(!element||element.closest('.student-extra-details'))return;const details=document.createElement('details');details.className='help-details student-extra-details';const summary=document.createElement('summary');summary.textContent=label;element.replaceWith(details);details.append(summary,element);}
-function studentSoftenPreparation(){if(view.page!=='preprocessing')return;const intro=content.querySelector('.prep-intro>div>p');if(intro)intro.innerHTML='<b>Check your data here.</b> Preview a change before applying it. Your original CSV stays safe.';
- studentRename(content,'.prep-findings h2,.prep-review h2,.prep-training h2,summary',{
- '1. Choose what to review':'What would you like to check?',
- '2. Your preview appears here':'Let’s take a closer look',
- '2. Inspect the actual rows':'Here are the matching records',
- '3. Review before & after':'What will change?',
- 'Automatic preparation for model training':'Let the model prepare its inputs',
- 'Change training preparation or exclude feature columns':'Adjust preparation or choose which inputs to use',
- 'More cleaning operations · type, text, columns & rows':'More ways to clean your data',
- 'Detection method & suggested next step':'How was this found?'
- });
- content.querySelectorAll('.prep-finding').forEach(card=>{const heading=card.querySelector('b');if(heading?.textContent==='Potential outliers'){heading.textContent='Unusual values';heading.title='Potential outliers · 1.5 × IQR check';}const badge=card.querySelector('.tag');if(badge)badge.title='Count reported by this check; open it for the precise scope.';});
- const fences=content.querySelector('.prep-fences');if(fences){const detail=state.preprocessing?.detail;studentFold(content,'.prep-fences','See the numerical limits behind this check');if(detail?.title==='Potential outliers'){const note=document.createElement('p');note.className='student-note';note.innerHTML='<b>Unusual does not always mean wrong.</b> Compare these values with what you know about the subject.';content.querySelector('.prep-review>.panel-body')?.prepend(note);}}
- // Keep caution visible. The full explanation is one click away rather than deleted.
- const caution=content.querySelector('.prep-review .prep-caution');if(caution){const short=document.createElement('p');short.className='student-care-note';short.textContent=state.preprocessing?.preview?.exploratory?'This change is for exploring your data. Undo it before testing a model, or use training-only preparation below.':'Check the meaning of these records before changing them.';caution.before(short);studentFold(content,'.prep-review .prep-caution','Read the full caution before deciding');}
- studentFold(content,'.prep-review .prep-preview-counts','Change summary · records, values and missing entries');
- const pipeline=content.querySelector('.prep-pipeline');if(pipeline){const prep=state.preprocessing?.preparation||{};const labels=[['Numeric gaps','Fill missing numbers'],['Categories','Prepare category labels'],['Scaling','Adjust measurement scales'],['Outliers','Unusual values']];pipeline.querySelectorAll('span').forEach((node,i)=>{const value=node.textContent.split('→').slice(1).join('→').trim();node.innerHTML=`<span class="student-prep-check">${icon('check')}</span><b>${labels[i]?.[1]||''}</b><small>${esc(value)}</small>`;});pipeline.setAttribute('aria-label','Current training preparation plan');}
-}
+
 function studentSoftenVisuals(){if(view.page!=='analytics'&&!(view.page==='dataset_visuals'&&content.querySelector('.requirement-studio')))return;
  studentRename(content,'.panel-head h2',{'Visual summary · Describe what you need':'What would you like to discover?'});
  const intro=content.querySelector('.requirement-studio>.panel-head p');if(intro)intro.textContent='Start with a question or pick an example from your own columns.';
@@ -86,8 +69,6 @@ function studentSoftenVisuals(){if(view.page!=='analytics'&&!(view.page==='datas
 }
 function studentMaintainDisclosures(){content.querySelectorAll('details').forEach((details,i)=>{const summary=details.querySelector(':scope>summary');if(!summary)return;const key=view.page+'|'+(details.id||summary.textContent.trim())+'|'+i;if(student.disclosures.has(key))details.open=student.disclosures.get(key);details.addEventListener('toggle',()=>{if(details.isConnected)student.disclosures.set(key,details.open);});});}
 function studentApply(){if(!state)return;document.body.classList.add('student-workspace');
- const names={home:'Home',data:'Workspace',dataset_visuals:'Visuals',analytics:'Charts & questions',workflow:'Workflow',preprocessing:'Prepare data',models:'Train & compare',results:'My results',advanced:'More tools'};
- document.querySelectorAll('#navigation [data-page]').forEach(button=>{const span=button.querySelector('span');if(span&&names[button.dataset.page])span.textContent=names[button.dataset.page];});
  const caption=document.querySelector('.minimal-nav-caption');if(caption)caption.textContent='LEARN WITH YOUR DATA';
  const workspace=document.querySelector('.workspace-switcher strong,.workspace-switcher b');if(workspace)workspace.textContent='My study space';
  const guide=studentPages[view.page],heading=content.querySelector(':scope>.page-title');if(guide&&heading){const h=heading.querySelector('h1'),p=heading.querySelector('p');if(h)h.textContent=guide[0];if(p)p.textContent=guide[1];}
@@ -98,8 +79,7 @@ function studentApply(){if(!state)return;document.body.classList.add('student-wo
  studentRename(content,'[data-action]',{'Understand requirement':'Review my question','Calculate visual summary':'Create my chart','Build a plan manually':'Choose the chart myself','Review multiple questions':'Review a list of questions','Train & show results':'Train & see results','Compare 3 starting methods':'Try 3 methods side by side','Apply this change':'Apply change','Save training plan':'Save these choices','Export cleaned CSV':'Save cleaned CSV'});
  studentRename(content,'summary',{'Choose another algorithm & inspect the protocol':'Try another method or see test settings','Compare a few starting methods':'Want to compare a few methods?','How your data will be prepared':'What happens automatically?','Detailed metrics, confusion matrix & training settings':'Understand the score & see more detail','Full comparison and metric explanations':'Understand these scores','Understand this dataset · row inspector & detailed column statistics':'Learn more about your rows and columns'});
  if(view.page==='models'){const target=content.querySelector('label[for=minimal-target]');if(target)target.textContent='Which column contains the answer?';const task=content.querySelector('label[for=minimal-task]');if(task)task.textContent='What do you want to learn?';studentRename(content,'.minimal-training-layout .panel-head h2',{'1 · Set your goal':'Your goal','2 · Read the result':'What did the model learn?'});}
- studentJourney();studentQuickHelp();studentSoftenPreparation();studentSoftenVisuals();studentMaintainDisclosures();
- const current=document.getElementById('breadcrumb-current');if(current&&names[view.page])current.textContent=names[view.page];
+ studentJourney();studentQuickHelp();studentSoftenVisuals();studentMaintainDisclosures();
  if(student.help)studentRenderHelp();
 }
 function studentOpenHelp(){student.focus=content.querySelector('#student-help')||document.activeElement;student.help=true;studentRenderHelp();document.querySelector('#student-help-panel [data-student-close]')?.focus();}

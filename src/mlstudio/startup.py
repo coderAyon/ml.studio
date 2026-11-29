@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtNetwork import QLocalServer,QLocalSocket
 from PySide6.QtWidgets import QApplication
-from .branding import app_icon, set_windows_app_user_model_id
+from .branding import app_icon, set_windows_app_user_model_id, set_windows_window_identity
 
 
 def splash_command(root, channel):
@@ -48,6 +48,12 @@ def splash_message(app, message):
             pass
 
 
+def mark_startup(app, phase):
+    phases = getattr(app, 'mlstudio_startup_phases', None)
+    if phases is not None:
+        phases[phase] = round(time.perf_counter() - app.mlstudio_started, 3)
+
+
 def close_splash_if_running(app):
     process = getattr(app, 'mlstudio_splash', None)
     if process is None or process.poll() is not None:
@@ -59,24 +65,25 @@ def close_splash_if_running(app):
 
 def reveal_main_window(window):
     """Bring the workspace back from a saved minimized state and maximize it."""
-    state = window.windowState()
-    state = (state & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowMaximized
-    window.setWindowState(state)
-    window.showMaximized()
+    if not window.isVisible() or window.isMinimized() or not window.isMaximized():
+        window.showMaximized()
     window.raise_()
     window.activateWindow()
 
 
-def reveal_after_splash(app, window, *, record=True):
+def finish_handoff(app, window, *, record=True):
     reveal = QTimer(window)
-    reveal.setInterval(40)
+    reveal.setInterval(20)
 
     def show_when_closed():
         process = getattr(app, 'mlstudio_splash', None)
         if process is not None and process.poll() is None:
             return
         reveal.stop()
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         reveal_main_window(window)
+        mark_startup(app, 'window_activated')
+        app.mlstudio_startup_complete = True
         if record:
             record_ready(app)
 
@@ -92,6 +99,8 @@ def bootstrap(root):
     set_windows_app_user_model_id()
     if QApplication.instance() is None:QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app=QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName('ML Studio')
+    app.setApplicationDisplayName('ML Studio')
     app.setWindowIcon(app_icon())
     name='MLStudio-'+hashlib.sha256(str(Path(root).resolve()).lower().encode()).hexdigest()[:20]+os.environ.get('MLSTUDIO_TEST_INSTANCE','')
     socket=QLocalSocket();socket.connectToServer(name)
@@ -131,7 +140,7 @@ def bootstrap(root):
         while server.hasPendingConnections():
             client=server.nextPendingConnection();client.disconnectFromServer();client.deleteLater()
         windows=[w for w in app.topLevelWidgets() if w.objectName()=='MLStudioMain']
-        if windows:
+        if windows and getattr(app, 'mlstudio_startup_complete', False):
             reveal_main_window(windows[0])
         else:splash_message(app, 'activate')
         directory=os.environ.get('MLSTUDIO_STARTUP_EVIDENCE')
@@ -141,28 +150,56 @@ def bootstrap(root):
             (path/'activation.json').write_text(json.dumps({'pid':os.getpid(),'activated':True}))
     server.newConnection.connect(activate)
     app.mlstudio_server=server;app.mlstudio_splash=splash;app.mlstudio_started=time.perf_counter()
-    splash_message(app, 'stage:Starting ML Studio')
+    app.mlstudio_startup_phases = {}
+    splash_message(app, 'stage:Opening your workspace')
     return app
 
 
 def ready(window):
     app=QApplication.instance();window.setObjectName('MLStudioMain')
-    splash = getattr(app, 'mlstudio_splash', None)
-    if splash is not None and splash.poll() is None:
-        # Do not reveal the IDE behind its launch cover.
-        window.hide()
+    set_windows_window_identity(int(window.winId()))
+    mark_startup(app, 'window_created')
     splash_message(app, 'stage:Preparing your workspace')
-    # Wait for the actual first UI render, including its local WebChannel data.
+    # Give the renderer its final size before Windows can display the window.
     timer = QTimer(window)
-    timer.setInterval(250)
+    timer.setInterval(60)
     app.mlstudio_ready_timer = timer
-    query_pending = [False]
+    pending = False
+    visible_at = None
+
+    def show_workspace():
+        nonlocal visible_at
+        splash = getattr(app, 'mlstudio_splash', None)
+        covered = splash is not None and splash.poll() is None
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, covered)
+        if covered and sys.platform == 'win32':
+            window.setWindowOpacity(0.0)
+        window.showMaximized()
+        visible_at = time.perf_counter()
+        app.mlstudio_prepared_under_cover = covered and window.isVisible()
+        app.mlstudio_hidden_for_first_frame = window.windowOpacity() == 0.0
+        mark_startup(app, 'maximized_for_render')
+        window.view.page().runJavaScript(
+            "requestAnimationFrame(() => requestAnimationFrame(() => {"
+            " document.body.dataset.startupPainted = 'true'; }))"
+        )
+
+    def complete(*, painted, record=True):
+        timer.stop()
+        deadline.stop()
+        app.mlstudio_frame_prepared = painted
+        if painted:
+            mark_startup(app, 'first_maximized_frame')
+        window.setWindowOpacity(1.0)
+        mark_startup(app, 'workspace_revealed')
+        splash_message(app, 'ready')
+        QTimer.singleShot(1500, lambda: close_splash_if_running(app))
+        finish_handoff(app, window, record=record)
 
     def reveal_on_timeout():
-        timer.stop()
-        splash_message(app, 'stage:Taking longer than usual · opening your workspace')
-        close_splash_if_running(app)
-        reveal_after_splash(app, window, record=False)
+        if visible_at is None:
+            show_workspace()
+        complete(painted=False, record=False)
 
     deadline = QTimer(window)
     deadline.setSingleShot(True)
@@ -171,23 +208,31 @@ def ready(window):
     deadline.start(45000)
 
     def check():
-        if query_pending[0]:return
-        query_pending[0] = True
-        window.view.page().runJavaScript("document.body?.dataset.ready === 'true'", loaded)
+        nonlocal pending
+        if visible_at is not None and time.perf_counter() - visible_at >= .75:
+            complete(painted=False)
+            return
+        if pending:
+            return
+        pending = True
+        flag = 'ready' if visible_at is None else 'startupPainted'
+        window.view.page().runJavaScript(f"document.body?.dataset.{flag} === 'true'", loaded)
+
     def loaded(ok):
-        query_pending[0] = False
-        if not timer.isActive():return
-        if ok:
-            timer.stop()
-            deadline.stop()
+        nonlocal pending
+        pending = False
+        if not timer.isActive() or not ok:
+            return
+        if visible_at is None:
             app.mlstudio_page_ready_at = time.perf_counter()
-            splash_message(app, 'ready')
-            # The helper closes with a short fade as soon as it has received
-            # readiness. Keep a delayed recovery in case its IPC loop stalls.
-            QTimer.singleShot(2500, lambda: close_splash_if_running(app))
-            reveal_after_splash(app, window)
+            mark_startup(app, 'web_channel_ready')
+            show_workspace()
+        else:
+            complete(painted=True)
+
     timer.timeout.connect(check)
     timer.start()
+    check()
 
 
 def record_ready(app):
@@ -201,6 +246,10 @@ def record_ready(app):
         (path/'ready.json').write_text(json.dumps({
             'pid': os.getpid(), 'splash_pid': splash.pid if splash else None,
             'splash_closed_at_ready': splash is None or splash.poll() is not None,
+            'window_prepared_under_splash': app.mlstudio_prepared_under_cover,
+            'first_visible_frame_prepared': app.mlstudio_frame_prepared,
+            'window_hidden_for_first_frame': app.mlstudio_hidden_for_first_frame,
+            'main_window_opacity': window.windowOpacity() if window else None,
             'main_window_maximized': bool(window and window.isMaximized()),
             'main_window_minimized': bool(window and window.isMinimized()),
             'main_window_size': [window.width(), window.height()] if window else None,
@@ -208,6 +257,7 @@ def record_ready(app):
             'page_ready_seconds': (getattr(app, 'mlstudio_page_ready_at', None)-app.mlstudio_started
                                    if getattr(app, 'mlstudio_page_ready_at', None) is not None else None),
             'frozen': bool(getattr(sys, 'frozen', False)), 'executable': sys.executable,
+            'phases_seconds': app.mlstudio_startup_phases,
             'module_paths': {name: str(getattr(sys.modules.get(name), '__file__', ''))
                              for name in ['mlstudio', 'numpy', 'pandas', 'sklearn', 'PySide6']}
         }))

@@ -65,7 +65,7 @@ def run():
     assert c.dataset.current.measurement.iloc[109]==100.
     checks.append('Inline before/after preview, Apply, full-data leakage guard, Undo')
     # Training-only capping is a feature preparation choice, not a CSV edit.
-    js("document.querySelector('.prep-training details').open=true;document.querySelector('#prep-outliers').value='cap_iqr';document.querySelector('#prep-outliers').dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-prep-exclude=\"date\"]').click();document.querySelector('[data-action=prep_save_training]').click();true")
+    js("document.querySelector('[data-prep-section=training]').click();document.querySelector('.prep-training details').open=true;document.querySelector('#prep-outliers').value='cap_iqr';document.querySelector('#prep-outliers').dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-prep-exclude=\"date\"]').click();document.querySelector('[data-action=prep_save_training]').click();true")
     wait_for(w,"window.appState.preprocessing.preparation.outliers==='cap_iqr'")
     assert c.dataset.index==0 and 'date' in c.preparation['excluded']
     js("studioUI.navigate('models');true")

@@ -1,5 +1,7 @@
 # Orange/Weka comparison and implemented gaps — 28 October 2026
 
+For the later Windows workbench integration and the current native model and Workflow inventories, see [November tool coverage](FEATURE_COVERAGE.md#native-and-installed-tools-24-november-2026).
+
 ML Studio does **not** contain every Orange/Weka option. This audit compares official documentation with the local implementation, not installed competitor applications or performance benchmarks. A similarly named scikit-learn method is not necessarily the same algorithm or settings as a Weka implementation (for example, CART versus J48/C4.5).
 
 ## Added in this change

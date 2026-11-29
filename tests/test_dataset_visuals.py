@@ -28,7 +28,7 @@ def test_customized_charts_are_real_and_preserve_source(kind,columns):
     frame=data();before=frame.copy(deep=True)
     result,figure=build_chart(frame,{'kind':kind,'columns':columns,'group':'group','title':'My chart',
                                     'xlabel':'Horizontal','ylabel':'Vertical','color':'teal','bins':8})
-    assert figure.axes[0].get_title()=='My chart'
+    assert (figure._suptitle.get_text() if kind=='box' else figure.axes[0].get_title())=='My chart'
     assert figure.axes[0].get_xlabel()=='Horizontal'
     assert result['table']['data']
     json.dumps(result,allow_nan=False)
@@ -36,6 +36,36 @@ def test_customized_charts_are_real_and_preserve_source(kind,columns):
     if kind=='bar':assert result['table']['data']==[['A',21.],['B',21.]]
     if kind=='scatter':assert result['outliers']['preview']['data'][0]==[41,100.,200.]
     pd.testing.assert_frame_equal(frame,before)
+
+
+def test_boxplot_independent_scales_keep_each_distribution_visible_and_flag_extremes():
+    frame=pd.DataFrame({
+        'small units':[float(v) for v in range(1,20)]+[900.],
+        'large units':[float(v*1000) for v in range(1,20)]+[9_000_000.],
+        'constant':[5.]*20,
+        'empty':[np.nan]*20,
+    })
+    before=frame.copy(deep=True)
+    result,figure=build_chart(frame,{'kind':'box','columns':list(frame.columns),'show_outliers':True})
+
+    assert len(figure.axes)==4
+    assert figure._suptitle.get_text()=='Box plot'
+    assert all(len(ax.get_yticks())==0 for ax in figure.axes)
+    assert figure.axes[0].get_xlim()[1]<900
+    assert figure.axes[1].get_xlim()[1]<9_000_000
+    assert any('above scale' in text.get_text() for text in figure.axes[0].texts)
+    assert any('No finite values' in text.get_text() for text in figure.axes[3].texts)
+    assert result['outliers']['preview']['data'][0][1:3]==[900.,9_000_000.]
+    assert 'Independent-scale' in result['protocol']
+    pd.testing.assert_frame_equal(frame,before)
+
+
+def test_boxplot_shared_scale_is_explicit_and_still_supported():
+    frame=pd.DataFrame({'small':[1.,2.,3.,4.,900.], 'large':[1000.,2000.,3000.,4000.,9_000_000.]})
+    result,figure=build_chart(frame,{'kind':'box','columns':['small','large'],'box_scale':'shared'})
+    assert len(figure.axes)==1
+    assert figure.axes[0].get_ylim()[1]>9_000_000
+    assert 'Shared-scale' in result['protocol']
 
 
 @pytest.mark.parametrize('method',['pearson','spearman','kendall'])
@@ -76,8 +106,26 @@ def test_bridge_exports_flagged_rows_and_invalidates_on_version_change(tmp_path,
 def test_invalid_customization_rejected():
     for cfg in [{'kind':'scatter','columns':['x','x']},{'kind':'histogram','columns':['x'],'bins':1},
                 {'kind':'correlation','columns':['x','y'],'correlation':'magic'},
-                {'kind':'scatter','columns':['x','y'],'opacity':2}]:
+                {'kind':'scatter','columns':['x','y'],'opacity':2},
+                {'kind':'box','columns':['x'],'box_scale':'per dataset'}]:
         with pytest.raises(ValueError):build_chart(data(),cfg)
+
+
+def test_scatter_uses_export_axis_limits_and_labels_for_close_large_values():
+    frame = pd.DataFrame({'reading': 1e9 + np.arange(12) * .01, 'constant': [4.] * 12})
+    result, figure = build_chart(frame, {'kind': 'scatter', 'columns': list(frame)})
+    exported = figure.axes[0]
+    for name, axis in [('x', exported.xaxis), ('y', exported.yaxis)]:
+        scale = result['interactive']['axes'][name]
+        assert scale['limits'] == pytest.approx(axis.get_view_interval())
+        low, high = scale['limits']
+        assert low < high
+        assert [tick[0] for tick in scale['ticks']] == pytest.approx(
+            [value for value in axis.get_majorticklocs() if low <= value <= high])
+        labels = [tick[1] for tick in scale['ticks']]
+        assert len(set(labels)) == len(labels) and len(labels) > 1
+    assert result['interactive']['axes']['x']['offset']
+    json.dumps(result['interactive']['axes'], allow_nan=False)
 
 
 def test_histogram_median_and_interactive_flags_are_actual_data_evidence():

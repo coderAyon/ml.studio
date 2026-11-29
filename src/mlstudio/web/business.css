@@ -15,6 +15,19 @@ html:root .quiet-studio .sidebar-dataset #remove-dataset{width:30px;height:30px;
 .business-report-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:24px}.business-report-heading h2{font-size:24px;letter-spacing:-.5px;margin-top:7px}
 .business-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin:18px 0 24px}.business-kpi{background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--purple);border-radius:10px;padding:18px;min-width:0}.business-kpi span,.business-kpi small{display:block;font-size:12px;color:var(--muted)}.business-kpi strong{display:block;font-size:29px;font-variant-numeric:tabular-nums;margin:10px 0;color:var(--ink);overflow-wrap:anywhere}.business-kpi small{font-size:11px;line-height:1.5}
 .business-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.business-grid>*{min-width:0}.business-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.business-form .form-field{min-width:0}.business-form input,.business-form select{width:100%}
+.business-form [hidden]{display:none}
+.business-editor{padding:0;margin:0;border:0;min-width:0}
+.business-apply{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:16px}
+.business-apply small,.business-section-note{color:var(--muted)}
+.business-apply [data-business-dirty]{color:var(--accent)}
+.business-apply small:empty{display:none}
+.business-context .text-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;overflow-wrap:anywhere}
+.business-context .icon{width:14px;height:14px;flex:none}
+.business-context ul{margin:5px 0;padding-left:18px}
+.business-driver-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;margin-bottom:15px}
+.business-mode .panel+.panel{margin-top:16px}
+.business-grid .panel+.panel{margin-top:0}
+.business-mode .actions+.business-export-grid{margin-top:14px}
 .business-filter-builder{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end;border-top:1px solid var(--border);padding-top:20px;margin:15px 0}.business-filter-builder .button{margin-bottom:16px}
 .business-bars{display:grid;gap:10px;margin:14px 0 25px}.business-bar{display:grid;grid-template-columns:minmax(70px,.6fr) minmax(60px,1fr) auto;align-items:center;gap:12px;padding:9px 0;font:inherit;font-size:12px;color:var(--ink);border:0;background:transparent;text-align:left;cursor:pointer}.business-bar span{overflow-wrap:anywhere}.business-bar i{position:relative;display:block;height:14px;background:var(--surface-soft);border-radius:6px;overflow:hidden}.business-bar em{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#ac8cf2,#7150ce)}.business-bar:hover{color:var(--accent)}.business-bar:hover em{filter:brightness(1.1)}
 .business-trend{width:100%;max-height:330px;display:block;color:var(--muted)}.business-health{display:flex;gap:20px;flex-wrap:wrap;border:1px solid var(--border);background:var(--surface-soft);padding:18px;border-radius:10px;margin-top:20px;font-size:12px}.business-export-grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:20px}.business-welcome{max-width:800px;margin:50px auto;padding:40px;background:var(--surface);border:1px solid var(--border);border-radius:16px}.business-welcome h2{font-size:32px;margin:20px 0 15px}.business-welcome p{margin-bottom:24px}
@@ -82,16 +95,11 @@ html:root .quiet-studio .workspace-mode-copy strong{font-size:9px;line-height:1.
 html:root .quiet-studio .workspace-mode-copy small{display:none}
 html:root .quiet-studio .workspace-mode button[aria-pressed=true]{background:linear-gradient(135deg,var(--purple-light),color-mix(in srgb,var(--purple-light) 65%,var(--surface)));border-color:color-mix(in srgb,var(--purple) 52%,var(--border));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--purple) 8%,transparent),0 2px 6px color-mix(in srgb,var(--purple) 9%,transparent)}
 html:root .quiet-studio #navigation{display:flex;flex-direction:column;gap:5px;padding:1px 3px 12px;scrollbar-width:thin}
-html:root .quiet-studio #navigation .nav-group{display:grid;gap:2px;padding:0 0 6px}
-html:root .quiet-studio #navigation .nav-group:not(:last-child){border-bottom:1px solid var(--line)}
+html:root .quiet-studio #navigation .nav-group{display:grid;gap:2px;padding:0}
+html:root .quiet-studio #navigation .nav-group:not(:last-child){border-bottom:0}
 html:root .quiet-studio #navigation .nav-group-heading,
 html:root .quiet-studio .business-shared-links>.nav-group-heading{
-  margin:3px 10px 4px;
-  color:var(--quiet);
-  font-size:8px;
-  font-weight:750;
-  line-height:1.4;
-  letter-spacing:1px;
+  display:none;
 }
 html:root .quiet-studio #navigation .nav-item{
   position:relative;
@@ -127,7 +135,7 @@ html:root .quiet-studio #navigation .nav-item.active::before{
   background:var(--purple);
 }
 html:root .quiet-studio #navigation .nav-item:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-html:root .quiet-studio .business-shared-links{margin-top:2px;padding:8px 0 10px;gap:4px}
+html:root .quiet-studio .business-shared-links{margin-top:0;padding:0 0 8px;gap:4px;border-top:0}
 html:root .quiet-studio .business-shared-links .button{min-height:34px;padding:6px 9px;border-radius:9px;font-size:11px}
 @media(max-height:760px){
   html:root .quiet-studio .sidebar{padding-top:12px}
@@ -135,7 +143,7 @@ html:root .quiet-studio .business-shared-links .button{min-height:34px;padding:6
   html:root .quiet-studio .workspace-mode{padding:8px;margin-bottom:7px}
   html:root .quiet-studio .workspace-mode-heading{margin-bottom:6px}
   html:root .quiet-studio .workspace-mode button{min-height:38px}
-  html:root .quiet-studio #navigation .nav-group{padding-bottom:4px}
+  html:root .quiet-studio #navigation .nav-group{padding-bottom:0}
   html:root .quiet-studio #navigation .nav-item{min-height:44px;padding-block:12px}
 }
 
@@ -151,7 +159,7 @@ html:root .quiet-studio .workspace-header .actions{align-self:flex-start;max-wid
 html:root .quiet-studio .workspace-remove-dataset{color:var(--red,#9e3046);border-color:color-mix(in srgb,var(--red,#9e3046) 38%,var(--border))}
 html:root .quiet-studio .workspace-remove-dataset:hover:not(:disabled){background:var(--red-bg,color-mix(in srgb,var(--red,#9e3046) 8%,var(--surface)));border-color:var(--red,#9e3046)}
 
-/* Make the workspace switch easy to scan and show a clear, brief transition. */
+/* Keep workspace switching quiet and immediate. */
 html:root .quiet-studio .workspace-mode-options{grid-template-columns:minmax(0,1fr);gap:6px}
 html:root .quiet-studio .workspace-mode button{
   display:flex;
@@ -164,16 +172,4 @@ html:root .quiet-studio .workspace-mode button{
 html:root .quiet-studio .workspace-mode button .icon{width:16px;height:16px}
 html:root .quiet-studio .workspace-mode-copy{display:block;min-width:0}
 html:root .quiet-studio .workspace-mode-copy strong{display:block;overflow:visible;white-space:nowrap;font-size:11px;line-height:1.35;letter-spacing:0}
-.workspace-mode-transition{display:flex;align-items:center;gap:8px;min-height:27px;margin:8px 1px 0;padding:5px 8px;border-radius:8px;background:color-mix(in srgb,var(--purple-light) 72%,var(--surface));color:var(--muted);font-size:10px;line-height:1.35;animation:workspace-notice-in .2s ease-out both}
-.workspace-mode-transition strong{color:var(--ink);font-weight:700}
-.workspace-switch-spinner{position:relative;display:grid;place-items:center;width:15px;height:15px;flex:none;border:2px solid color-mix(in srgb,var(--purple) 26%,transparent);border-top-color:var(--purple);border-radius:50%;animation:workspace-switch-spin .7s linear infinite}
-.workspace-switch-spinner i{width:3px;height:3px;border-radius:50%;background:var(--purple)}
-.workspace-switch-check{display:grid;place-items:center;width:15px;height:15px;flex:none;border-radius:50%;background:color-mix(in srgb,var(--purple) 16%,var(--surface));color:var(--purple);font-size:11px;font-weight:800}
-.workspace-mode-transition.is-ready{animation:workspace-notice-in .18s ease-out both}
-#content.workspace-mode-enter{animation:workspace-content-enter .42s cubic-bezier(.2,.7,.25,1) both}
-@keyframes workspace-switch-spin{to{transform:rotate(360deg)}}
-@keyframes workspace-notice-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
-@keyframes workspace-content-enter{from{opacity:.55;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
-@media(prefers-reduced-motion:reduce){.workspace-mode-transition,.workspace-switch-spinner,#content.workspace-mode-enter{animation:none!important}}
-html[data-motion=reduced] .workspace-mode-transition,html[data-motion=reduced] .workspace-switch-spinner,html[data-motion=reduced] #content.workspace-mode-enter{animation:none!important}
 @media(max-width:850px){html:root .quiet-studio .workspace-dataset-identity{min-width:0;width:100%}html:root .quiet-studio .workspace-dataset-facts{max-width:none}html:root .quiet-studio .workspace-header .actions{width:100%}}

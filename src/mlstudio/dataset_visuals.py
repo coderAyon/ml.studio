@@ -4,12 +4,25 @@ import pandas as pd
 from matplotlib.figure import Figure
 from .visual_requests import execute_request
 from .preprocessing import iqr_evidence
+from .explore_charts import CHARTS, measurement_chart
 
 COLORS={'purple':'#8966dc','blue':'#5b91d6','teal':'#299e91','orange':'#d79445'}
 
 
 def numeric_columns(frame):
     return [c for c in frame if pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])]
+
+
+def _scatter_axis(axis):
+    low, high = map(float, axis.get_view_interval())
+    locations = axis.get_majorticklocs()
+    formatter = axis.get_major_formatter()
+    labels = formatter.format_ticks(locations)
+    return {
+        'limits': [low, high],
+        'ticks': [[float(value), label] for value, label in zip(locations, labels) if low <= value <= high],
+        'offset': formatter.get_offset(),
+    }
 
 
 def detect_outliers(frame,columns,method='iqr'):
@@ -40,7 +53,9 @@ def build_chart(frame,config):
     if not isinstance(config,dict):raise ValueError('Choose your chart settings.')
     if frame.empty or len(frame)>250000:raise ValueError('Dataset visuals supports 1–250,000 active rows.')
     kind=config.get('kind','scatter')
-    if kind not in {'scatter','histogram','box','bar','correlation','missing'}:raise ValueError('Choose a chart from the available tabs.')
+    if kind not in {'scatter','histogram','box','bar','correlation','missing'} | CHARTS.keys():raise ValueError('Choose a chart from the available tabs.')
+    box_scale=config.get('box_scale','independent')
+    if kind=='box' and box_scale not in {'independent','shared'}:raise ValueError('Choose independent or shared boxplot scales.')
     columns=config.get('columns',[])
     if not isinstance(columns,list) or len(set(columns))!=len(columns) or any(c not in frame for c in columns):
         raise ValueError('Choose distinct columns from the dataset.')
@@ -67,7 +82,10 @@ def build_chart(frame,config):
                          'data':[[int(pos)+1,*row] for pos,row in zip(positions,preview_values)]},
               'note':'Outliers are unusual values, not confirmed errors. Counts use all active rows. Missing and infinite values are excluded from numeric outlier rules. At most 50 flagged rows are displayed.'}
     support=None;pair_table=None;missingness=None
-    if kind=='missing':
+    if kind in CHARTS:
+        table,figure,axis,notes,insights=measurement_chart(frame,kind,columns,titles,color,opacity)
+        title=titles['title'] or CHARTS[kind]
+    elif kind=='missing':
         from matplotlib.colors import ListedColormap
         sampled_positions=np.linspace(0,len(frame)-1,min(len(frame),300),dtype=np.int64)
         sampled=frame.iloc[sampled_positions][columns].isna().to_numpy(dtype=np.uint8)
@@ -185,24 +203,78 @@ def build_chart(frame,config):
                     if bound is not None:axis.axvline(bound,color='#d95468',linestyle='--',linewidth=1.3,label='Outlier limits' if key=='lower' else None)
             axis.legend(loc='upper right')
         elif kind=='box':
-            axis.clear();valid=[]
-            for c in columns:
-                values=frame[c].replace([np.inf,-np.inf],np.nan).dropna()
-                if not values.empty:valid.append((c,values))
-            axis.boxplot([s.to_numpy() for _,s in valid],tick_labels=[c for c,_ in valid],patch_artist=True,
-                         showfliers=show,boxprops={'facecolor':color,'alpha':opacity},
-                         medianprops={'color':'#258778','linewidth':2.3},
-                         whiskerprops={'color':'#827398','linewidth':1.3},capprops={'color':'#827398'},
-                         flierprops={'marker':'o','markerfacecolor':'#df6c7c','markeredgecolor':'#df6c7c','markersize':4,'alpha':.65})
-            axis.set_xlabel(titles['xlabel'] or 'Measurement');axis.set_ylabel(titles['ylabel'] or 'Value');axis.tick_params(axis='x',labelrotation=25)
-            if show:
-                for j,(c,series) in enumerate(valid):
-                    _,details=iqr_evidence(frame,c)
-                    unusual=series[(series<details['lower'])|(series>details['upper'])]
-                    for idx in np.argsort(np.abs(unusual.to_numpy()-series.median()))[-2:]:
-                        value=unusual.iloc[idx]
-                        axis.annotate(f'{value:g}',(j+1,value),xytext=(9,2),textcoords='offset points',fontsize=9,color='#a93a25',bbox={'facecolor':'#fff2d9','edgecolor':'#d58a30','alpha':.9,'pad':2})
-            notes.append('Boxplot boxes and fliers always use the conventional 1.5 × IQR rule. The separately selected outlier rule affects the flagged-row table, not boxplot geometry.')
+            axis.clear()
+            if box_scale=='shared':
+                valid=[]
+                for c in columns:
+                    values=frame[c].replace([np.inf,-np.inf],np.nan).dropna()
+                    if not values.empty:valid.append((c,values))
+                axis.boxplot([s.to_numpy() for _,s in valid],tick_labels=[c for c,_ in valid],patch_artist=True,
+                             showfliers=show,boxprops={'facecolor':color,'alpha':opacity},
+                             medianprops={'color':'#258778','linewidth':2.3},
+                             whiskerprops={'color':'#827398','linewidth':1.3},capprops={'color':'#827398'},
+                             flierprops={'marker':'o','markerfacecolor':'#df6c7c','markeredgecolor':'#df6c7c','markersize':4,'alpha':.65})
+                axis.set_xlabel(titles['xlabel'] or 'Measurement');axis.set_ylabel(titles['ylabel'] or 'Value');axis.tick_params(axis='x',labelrotation=25)
+                if show:
+                    for j,(c,series) in enumerate(valid):
+                        _,details=iqr_evidence(frame,c)
+                        unusual=series[(series<details['lower'])|(series>details['upper'])]
+                        for idx in np.argsort(np.abs(unusual.to_numpy()-series.median()))[-2:]:
+                            value=unusual.iloc[idx]
+                            axis.annotate(f'{value:g}',(j+1,value),xytext=(9,2),textcoords='offset points',fontsize=9,color='#a93a25',bbox={'facecolor':'#fff2d9','edgecolor':'#d58a30','alpha':.9,'pad':2})
+                notes.append('Shared-scale boxplot: all measurements use the same numeric axis, so variables with very different ranges may look compressed. Boxes and fliers use the conventional 1.5 × IQR rule.')
+            else:
+                # One independently scaled panel per feature keeps mixed units/ranges legible.
+                # Whiskers show the ordinary 1.5-IQR extent; farther fliers are pinned to
+                # the panel edge with a direction/count marker. Exact rows and values remain
+                # available in the outlier table below the chart.
+                panel_count=len(columns);panel_cols=2 if panel_count>1 else 1;panel_rows=int(np.ceil(panel_count/panel_cols))
+                figure.clear();figure.set_size_inches(11.5,max(3.6,panel_rows*2.45),forward=True)
+                axes=np.asarray(figure.subplots(panel_rows,panel_cols,squeeze=False)).ravel()
+                axis=axes[0]
+                box_style={'patch_artist':True,'showfliers':False,
+                           'boxprops':{'facecolor':color,'alpha':opacity},
+                           'medianprops':{'color':'#258778','linewidth':2.1},
+                           'whiskerprops':{'color':'#827398','linewidth':1.2},
+                           'capprops':{'color':'#827398','linewidth':1.1}}
+                for panel,(c,ax) in enumerate(zip(columns,axes)):
+                    finite_values=frame[c].replace([np.inf,-np.inf],np.nan).dropna().to_numpy(dtype=float)
+                    ax.set_title(str(c),loc='left',fontsize=10,pad=7)
+                    ax.title.set_gid('boxplot-panel-title')
+                    ax.set_yticks([]);ax.set_ylim(.55,1.45);ax.set_axisbelow(True)
+                    if not len(finite_values):
+                        ax.text(.5,.5,'No finite values',transform=ax.transAxes,ha='center',va='center',color='#827398',fontsize=9)
+                        ax.set_xlim(-1,1);ax.set_yticks([]);continue
+                    ax.boxplot([finite_values],orientation='horizontal',positions=[1],widths=.48,**box_style)
+                    ax.set_yticks([])
+                    _,detail=iqr_evidence(frame,c)
+                    low_fence,high_fence=detail['lower'],detail['upper']
+                    whisker_low=float(finite_values[finite_values>=low_fence].min())
+                    whisker_high=float(finite_values[finite_values<=high_fence].max())
+                    span=whisker_high-whisker_low
+                    if span>0:
+                        pad=max(span*.12,float(np.spacing(max(abs(whisker_low),abs(whisker_high))))*16)
+                    else:
+                        pad=max(abs(whisker_low)*.08,1e-9) if whisker_low else 1.0
+                    left,right=whisker_low-pad,whisker_high+pad
+                    if not np.isfinite(left):left=whisker_low
+                    if not np.isfinite(right):right=whisker_high
+                    if left==right:left,right=whisker_low-1,whisker_high+1
+                    ax.set_xlim(left,right)
+                    below=int((finite_values<low_fence).sum());above=int((finite_values>high_fence).sum())
+                    if show and (below or above):
+                        marker_color='#df5873'
+                        if below:ax.scatter([left],[1],marker='<',s=45,color=marker_color,zorder=5,clip_on=False)
+                        if above:ax.scatter([right],[1],marker='>',s=45,color=marker_color,zorder=5,clip_on=False)
+                        summary=[]
+                        if below:summary.append(f'{below} below scale')
+                        if above:summary.append(f'{above} above scale')
+                        ax.text(.99,.91,' · '.join(summary),transform=ax.transAxes,ha='right',va='top',fontsize=8,color='#a93a25')
+                    if panel//panel_cols==panel_rows-1:ax.set_xlabel(titles['xlabel'] or 'Value')
+                    if titles['ylabel'] and panel%panel_cols==0:ax.set_ylabel(titles['ylabel'])
+                for ax in axes[panel_count:]:ax.set_visible(False)
+                figure.suptitle(title)
+                notes.append('Independent-scale boxplots use a separate numeric axis for each selected measurement. Boxes and whiskers use the conventional 1.5 × IQR rule. Fliers beyond the visible whisker range are marked at the panel edge with their below/above counts; open the flagged-row table for exact values and row numbers. Use Shared scale when absolute magnitudes must be compared directly.')
         elif kind=='bar':
             for patch in axis.patches:
                 patch.set_facecolor(color);patch.set_alpha(opacity);patch.set_edgecolor('white');patch.set_linewidth(.8)
@@ -213,11 +285,14 @@ def build_chart(frame,config):
                         axis.bar_label(container,fmt=lambda v:f'{v:,.4g}' if np.isfinite(v) else '',padding=5,fontsize=9,color='#635478')
                 axis.margins(y=.15 if config.get('orientation','vertical')=='vertical' else .05,
                              x=.15 if config.get('orientation')=='horizontal' else .05)
-    axis.set_title(title)
+    if not (kind=='box' and box_scale=='independent'):axis.set_title(title)
     if kind=='correlation':
         if titles['xlabel']:axis.set_xlabel(titles['xlabel'])
         if titles['ylabel']:axis.set_ylabel(titles['ylabel'])
-    if config.get('grid',True) and kind not in {'correlation','missing'}:axis.grid(axis='y',alpha=.17);axis.set_axisbelow(True)
+    if config.get('grid',True) and kind not in {'correlation','missing'}:
+        if kind=='box' and box_scale=='independent':
+            for panel_axis in figure.axes:panel_axis.grid(axis='x',alpha=.17);panel_axis.set_axisbelow(True)
+        else:axis.grid(axis='y',alpha=.17);axis.set_axisbelow(True)
     interactive=None
     if kind=='scatter':
         interactive={'columns':columns,'points':[[int(pos),float(frame.iloc[pos][columns[0]]),float(frame.iloc[pos][columns[1]])] for pos in chosen],
@@ -225,6 +300,8 @@ def build_chart(frame,config):
             'note':'Up to 5,000 finite points shown. Region selection checks all active rows, including points omitted from this display.'}
     from .chart_style import style_figure
     style_figure(figure)
+    if interactive is not None:
+        interactive['axes'] = {'x': _scatter_axis(axis.xaxis), 'y': _scatter_axis(axis.yaxis)}
     return {'title':title,'kind':kind,'config':config,'table':table,'support':support,'pairs':pair_table,'interactive':interactive,'missingness':missingness,
             'insights':insights,'outliers':outliers,'rows':len(frame),
             'protocol':' '.join(notes)+' All chart operations are exploratory and leave the active dataset unchanged.'},figure

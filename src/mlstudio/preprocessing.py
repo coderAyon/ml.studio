@@ -5,6 +5,8 @@ IQR bounds and exploratory imputation use the full active dataset, so model eval
 must reject these fitted whole-data transformations until they have been undone.
 """
 from dataclasses import asdict, is_dataclass
+from decimal import Decimal, InvalidOperation
+import json
 import math
 import numpy as np
 import pandas as pd
@@ -13,7 +15,12 @@ from .data import Transformation
 from .quality_rules import label_masks
 
 
-EXPLORATORY_OPERATIONS = frozenset({"Cap outliers (IQR)", "Remove outlier rows (IQR)", "Fill missing"})
+EXPLORATORY_OPERATIONS = frozenset({
+    "Cap outliers (IQR)", "Remove outlier rows (IQR)", "Fill missing",
+    "Normalize feature", "Discretize feature", "One-hot encode",
+    "Remove sparse feature", "Remove constant feature",
+    "Transform measurement", "Encode category", "Calculate feature", "Extract date part",
+})
 NEW_OPERATIONS = frozenset({"Cap outliers (IQR)", "Remove outlier rows (IQR)", "Drop missing rows"})
 PREVIEW_LIMIT = 30
 PREVIEW_COLUMNS = 20
@@ -36,6 +43,123 @@ def _column(frame, column):
     if not isinstance(column, str) or column not in frame:
         raise ValueError("Choose a column from the active dataset.")
     return frame[column]
+
+
+def normalization_parameters(frame, column, method):
+    """Fit a reversible one-column scaler on observed finite values."""
+    series = _column(frame, column)
+    if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        raise ValueError("Normalization requires a numeric feature column.")
+    if method not in {"minmax", "standard", "robust", "maxabs"}:
+        raise ValueError("Choose Min–Max, standard, robust, or max-absolute normalization.")
+    if pd.api.types.is_integer_dtype(series) and series.dropna().map(lambda v: abs(int(v)) > 2**53).any():
+        raise ValueError("This column contains integers beyond exact floating-point precision and cannot be normalized safely.")
+    values = series.dropna().to_numpy(dtype="float64")
+    if not values.size:
+        raise ValueError("This feature has no observed values to normalize.")
+    if not np.isfinite(values).all():
+        raise ValueError("Replace infinite values before normalization.")
+    if method == "minmax":
+        center, scale = float(values.min()), float(values.max() - values.min())
+    elif method == "standard":
+        center, scale = float(values.mean()), float(values.std(ddof=0))
+    elif method == "robust":
+        center = float(np.median(values))
+        q1, q3 = np.quantile(values, [.25, .75])
+        scale = float(q3 - q1)
+    else:
+        center, scale = 0.0, float(np.abs(values).max())
+    # Constant and zero-IQR inputs map to their centered value and remain invertible.
+    if scale == 0:
+        scale = 1.0
+    if not math.isfinite(center) or not math.isfinite(scale):
+        raise ValueError("Normalization statistics are outside the supported numeric range.")
+    return {"method": method, "column": column, "center": center, "scale": scale}
+
+
+def _operation_settings(value):
+    try:
+        settings = json.loads(value) if value else {}
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Preprocessing settings are invalid.") from exc
+    if not isinstance(settings, dict):
+        raise ValueError("Preprocessing settings must be an object.")
+    return settings
+
+
+def numeric_range_mask(series, settings):
+    """Rows kept by inclusive, user-entered bounds. Keep integer IDs exact."""
+    if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        raise ValueError("Choose a numeric column for the range filter.")
+    keep_missing = settings.get("keep_missing", False)
+    if type(keep_missing) is not bool:
+        raise ValueError("Choose whether to keep missing values.")
+
+    def bound(key):
+        raw = settings.get(key)
+        if raw is None or raw == "":
+            return None
+        try:
+            number = Decimal(str(raw))
+        except InvalidOperation as exc:
+            raise ValueError("Range bounds must be finite numbers.") from exc
+        if not number.is_finite() or not math.isfinite(float(number)):
+            raise ValueError("Range bounds must be finite numbers.")
+        return number
+
+    lower, upper = bound("lower"), bound("upper")
+    if lower is None and upper is None:
+        raise ValueError("Enter a lower or upper bound.")
+    if lower is not None and upper is not None and lower > upper:
+        raise ValueError("The lower bound must be at most the upper bound.")
+    integer = pd.api.types.is_integer_dtype(series)
+    keep = series.notna()
+    if lower is not None:
+        keep &= series.ge(math.ceil(lower) if integer else float(lower))
+    if upper is not None:
+        keep &= series.le(math.floor(upper) if integer else float(upper))
+    if keep_missing:
+        keep |= series.isna()
+    return keep.to_numpy(dtype=bool)
+
+
+def transformation_steps(transformations):
+    for operation in transformations:
+        if operation["operation"] == "Apply preprocessing pipeline":
+            yield from transformation_steps(_operation_settings(operation["value"])["batch_operations"])
+        else:
+            yield operation
+
+
+def active_normalizations(transformations):
+    """Return the latest still-active reversible normalization per column."""
+    stacks = {}
+    for item in transformation_steps(transformations):
+        operation = item.get("operation")
+        columns = item.get("columns") or []
+        if operation == "Normalize feature" and len(columns) == 1:
+            stacks.setdefault(columns[0], []).append(_operation_settings(item.get("value", "")))
+        elif operation == "De-normalize feature" and len(columns) == 1:
+            settings = _operation_settings(item.get("value", ""))
+            stack = stacks.get(columns[0], [])
+            if stack and stack[-1] == settings:
+                stack.pop()
+        elif operation == "Rename column" and len(columns) == 1:
+            old = columns[0]
+            new = str(item.get("value", "")).strip()
+            if old in stacks and new:
+                stack = stacks.pop(old)
+                for settings in stack:
+                    settings["column"] = new
+                stacks[new] = stack
+        elif operation in {"Drop columns", "Remove sparse feature", "Remove constant feature",
+                           "Discretize feature", "One-hot encode", "Convert to numeric",
+                           "Convert to text", "Convert to category", "Convert to datetime", "Transform measurement", "Encode category"}:
+            for column in columns:
+                stacks.pop(column, None)
+        elif operation == "Keep columns":
+            stacks = {column: stack for column, stack in stacks.items() if column in columns}
+    return {column: stack[-1] for column, stack in stacks.items() if stack}
 
 
 def _finite_numeric(frame, column):
@@ -81,7 +205,10 @@ def _json_value(value):
     if isinstance(value, (np.bool_, bool)):
         return bool(value)
     if isinstance(value, (np.integer, int)):
-        return int(value)
+        # Embedded WebEngine parses JSON numbers as doubles. Preserve exact
+        # digits in evidence tables when adjacent integer IDs would round together.
+        integer = int(value)
+        return integer if abs(integer) <= 2**53 - 1 else str(integer)
     if isinstance(value, (np.floating, float)):
         return float(value) if math.isfinite(float(value)) else ("Infinity" if value > 0 else "-Infinity")
     if isinstance(value, (pd.Timestamp, pd.Timedelta)):
@@ -110,6 +237,7 @@ def _finding_mask(frame, issue):
         raise ValueError("This finding refers to columns outside the active dataset. Refresh the findings.")
     mask = np.zeros(len(frame), dtype=bool)
     bounds = []
+    flagged_cells = {}
     exact = True
     scope = "Exact rows matching this detection rule."
     if title == "Repeated rows":
@@ -121,6 +249,10 @@ def _finding_mask(frame, issue):
             bounds.append(detail)
             if title == "Potential outliers":
                 mask |= outliers
+                # The table renders at most PREVIEW_LIMIT rows; keep cell-level
+                # styling metadata bounded per column on large datasets.
+                for position in np.flatnonzero(outliers)[:PREVIEW_LIMIT]:
+                    flagged_cells.setdefault(int(position) + 1, []).append(c)
             else:
                 mask |= _finite_numeric(frame, c).notna().to_numpy(dtype=bool)
         if title == "Skewed numeric distribution":
@@ -147,7 +279,7 @@ def _finding_mask(frame, issue):
         exact = False
         mask[:] = True
         scope = "Dataset-level/context preview. This finding does not identify an exact set of erroneous rows."
-    return mask, bounds, exact, scope
+    return mask, bounds, exact, scope, flagged_cells
 
 
 def inspect_finding(frame, issue):
@@ -157,12 +289,12 @@ def inspect_finding(frame, issue):
         issue = asdict(issue)
     if not isinstance(issue, dict):
         raise ValueError("Choose a data-quality finding first.")
-    mask, bounds, exact, scope = _finding_mask(frame, issue)
+    mask, bounds, exact, scope, flagged_cells = _finding_mask(frame, issue)
     positions = np.flatnonzero(mask)
     title = str(issue.get("title", "Dataset review"))
     actions = {
         "Potential outliers": ["Cap outliers (IQR)", "Remove outlier rows (IQR)"],
-        "Missing values": ["Drop missing rows"],
+        "Missing values": ["Fill missing", "Drop missing rows"],
         "Repeated rows": ["Remove duplicates"],
         "Surrounding whitespace": ["Trim whitespace"],
         "Equivalent category labels": ["Trim whitespace", "Lowercase labels"],
@@ -175,6 +307,8 @@ def inspect_finding(frame, issue):
             "reported_count": int(issue.get("count", 0)), "exact_mask": exact,
             "preview": _preview(frame, positions, issue.get("columns", [])),
             "preview_limit": PREVIEW_LIMIT, "scope": scope, "bounds": bounds,
+            "all_columns": bool(issue.get("all_columns", False)),
+            "flagged_cells": flagged_cells, "flagged_cells_total": sum(item["outlier_count"] for item in bounds),
             "method": str(issue.get("method", "")), "explanation": str(issue.get("explanation", "")),
             "recommendation": str(issue.get("recommendation", "")), "caution": caution,
             "actions": actions,
@@ -186,9 +320,40 @@ def inspect_finding(frame, issue):
 def apply_operation(frame, operation, column="", value=""):
     """Return changed data without mutating frame; reject empty outputs and bad input."""
     _check_frame(frame)
-    if not isinstance(operation, str) or not isinstance(column, str) or not isinstance(value, str):
+    multi_outlier=isinstance(operation,str) and operation in {"Cap outliers (IQR) across columns","Remove outlier rows (IQR) across columns"}
+    if not isinstance(operation, str) or (not isinstance(column, str) and not (multi_outlier and isinstance(column,list))) or not isinstance(value, str):
         raise ValueError("Choose a valid preprocessing operation and text value.")
-    if operation in {"Cap outliers (IQR)", "Remove outlier rows (IQR)"}:
+    settings = _operation_settings(value) if operation in {
+        "Normalize feature", "De-normalize feature", "Discretize feature", "One-hot encode",
+        "Randomize rows", "Remove sparse feature", "Remove constant feature", "Filter numeric range",
+    } else {}
+    if multi_outlier:
+        if not column or len(column)!=len(set(column)):
+            raise ValueError("Choose distinct numeric columns for outlier treatment.")
+        mask=np.zeros(len(frame),dtype=bool)
+        evidence=[]
+        for name in column:
+            current,detail=iqr_evidence(frame,name)
+            if not detail["finite_count"]:
+                raise ValueError(f"{name} has no finite numeric values for IQR treatment.")
+            mask|=current
+            evidence.append((name,current,detail))
+        if operation=="Remove outlier rows (IQR) across columns":
+            if not mask.any():
+                raise ValueError("No IQR outlier rows remain in the selected columns.")
+            result=frame.iloc[np.flatnonzero(~mask)].reset_index(drop=True)
+        else:
+            result=frame.copy(deep=True)
+            for name,current,detail in evidence:
+                if not current.any():
+                    continue
+                if pd.api.types.is_integer_dtype(frame[name]) and frame[name].dropna().map(lambda v: abs(int(v)) > 2**53).any():
+                    raise ValueError(f"{name} contains integers beyond the exact floating-point range; review it separately.")
+                numeric=result[name].astype("float64")
+                positions=np.flatnonzero(current)
+                numeric.iloc[positions]=numeric.iloc[positions].clip(detail["lower"],detail["upper"])
+                result[name]=numeric
+    elif operation in {"Cap outliers (IQR)", "Remove outlier rows (IQR)"}:
         mask, bounds = iqr_evidence(frame, column)
         if not bounds["finite_count"]:
             raise ValueError("This column has no finite numeric values for IQR outlier treatment.")
@@ -208,8 +373,123 @@ def apply_operation(frame, operation, column="", value=""):
         if column:
             _column(frame, column)
         result = frame.dropna(subset=[column] if column else None).reset_index(drop=True)
+    elif operation == "Normalize feature":
+        series = _column(frame, column)
+        params = settings if "center" in settings or "scale" in settings else normalization_parameters(frame, column, settings.get("method", "minmax"))
+        if params.get("column") != column or params.get("method") not in {"minmax", "standard", "robust", "maxabs"}:
+            raise ValueError("Normalization settings do not match this feature.")
+        try:
+            center, scale = float(params["center"]), float(params["scale"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Normalization settings are incomplete.") from exc
+        if not math.isfinite(center) or not math.isfinite(scale) or scale <= 0:
+            raise ValueError("Normalization settings are invalid.")
+        result = frame.copy(deep=True)
+        normalized = (series.astype("float64") - center) / scale
+        if not np.isfinite(normalized.dropna().to_numpy(dtype="float64")).all():
+            raise ValueError("Normalization exceeded the supported numeric range.")
+        result[column] = normalized
+    elif operation == "De-normalize feature":
+        series = _column(frame, column)
+        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            raise ValueError("De-normalization requires the normalized numeric feature.")
+        if settings.get("column") != column or settings.get("method") not in {"minmax", "standard", "robust", "maxabs"}:
+            raise ValueError("Choose the saved normalization for this feature.")
+        try:
+            center, scale = float(settings["center"]), float(settings["scale"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Saved normalization statistics are incomplete.") from exc
+        if not math.isfinite(center) or not math.isfinite(scale) or scale <= 0:
+            raise ValueError("Saved normalization statistics are invalid.")
+        result = frame.copy(deep=True)
+        restored = series.astype("float64") * scale + center
+        if not np.isfinite(restored.dropna().to_numpy(dtype="float64")).all():
+            raise ValueError("De-normalization exceeded the supported numeric range.")
+        result[column] = restored
+    elif operation == "Discretize feature":
+        series = _column(frame, column)
+        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            raise ValueError("Discretization requires a numeric feature.")
+        method, bins = settings.get("method", "quantile"), settings.get("bins", 5)
+        if method not in {"quantile", "uniform", "kmeans"} or type(bins) is not int or not 2 <= bins <= 50:
+            raise ValueError("Choose quantile, equal-width or K-means bins and a bin count from 2 to 50.")
+        finite = series.dropna().to_numpy(dtype="float64")
+        if not finite.size or not np.isfinite(finite).all():
+            raise ValueError("Discretization needs observed finite values; replace infinities first.")
+        if np.unique(finite).size < 2:
+            raise ValueError("A constant feature cannot be divided into bins.")
+        if method == "quantile":
+            codes = pd.qcut(series, q=bins, labels=False, duplicates="drop")
+            actual = int(codes.max()) + 1
+            labels = [f"Q{i + 1}" for i in range(actual)]
+        elif method == "kmeans":
+            from sklearn.preprocessing import KBinsDiscretizer
+            mask = series.notna()
+            model = KBinsDiscretizer(n_bins=min(bins, np.unique(finite).size), encode="ordinal",
+                                     strategy="kmeans", subsample=20000, random_state=42)
+            encoded = model.fit_transform(finite.reshape(-1, 1)).ravel()
+            codes = pd.Series(np.nan, index=series.index)
+            codes.loc[mask] = encoded
+            labels = [f"Bin {i + 1}" for i in range(model.n_bins_[0])]
+        else:
+            codes, edges = pd.cut(series, bins=bins, labels=False, retbins=True, duplicates="drop", include_lowest=True)
+            labels = [f"Bin {i + 1}" for i in range(len(edges) - 1)]
+        result = frame.copy(deep=True)
+        result[column] = pd.Categorical(codes.map(lambda code: labels[int(code)] if pd.notna(code) else None),
+                                         categories=labels, ordered=True)
+    elif operation == "One-hot encode":
+        series = _column(frame, column)
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+            raise ValueError("Choose a category or Boolean feature to one-hot encode.")
+        if int(series.nunique(dropna=True)) > 100:
+            raise ValueError("This category has over 100 levels. Group rare labels before encoding.")
+        dummies = pd.get_dummies(series.astype(object), prefix=column, prefix_sep=" = ",
+                                 dummy_na=bool(series.isna().any()), dtype="uint8")
+        # Pandas stringifies mixed categories for labels. Values such as 1 and
+        # "1", or the literal "nan" and a missing category, can collide. Keep
+        # every indicator distinct with a stable suffix when labels collide.
+        labels = []
+        used = set()
+        for label in map(str, dummies.columns):
+            candidate = label
+            suffix = 2
+            while candidate in used:
+                candidate = f"{label} [{suffix}]"
+                suffix += 1
+            labels.append(candidate)
+            used.add(candidate)
+        dummies.columns = labels
+        remaining = [name for name in frame.columns if name != column]
+        if set(dummies.columns) & set(remaining):
+            raise ValueError("Generated one-hot column names already exist. Rename the conflicting columns first.")
+        position = frame.columns.get_loc(column)
+        result = frame.drop(columns=[column]).copy(deep=True)
+        for offset, name in enumerate(dummies.columns):
+            result.insert(position + offset, name, dummies[name].to_numpy(copy=True))
+    elif operation == "Filter numeric range":
+        keep = numeric_range_mask(_column(frame, column), settings)
+        result = frame.iloc[keep].reset_index(drop=True)
+    elif operation == "Randomize rows":
+        seed = settings.get("seed", 42)
+        if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+            raise ValueError("Random seed must be an integer from 0 to 4,294,967,295.")
+        result = frame.sample(frac=1, random_state=seed).reset_index(drop=True)
+    elif operation == "Remove sparse feature":
+        series = _column(frame, column)
+        threshold = settings.get("minimum_missing_fraction", .5)
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not .05 <= threshold <= 1:
+            raise ValueError("Choose a missing-value threshold from 5% to 100%.")
+        fraction = float(series.isna().mean())
+        if fraction < threshold:
+            raise ValueError(f"This feature is {fraction:.1%} missing, below the selected {threshold:.0%} removal threshold.")
+        result = frame.drop(columns=[column]).copy(deep=True)
+    elif operation == "Remove constant feature":
+        series = _column(frame, column)
+        if series.nunique(dropna=True) > 1:
+            raise ValueError("This feature changes across rows, so it is not constant.")
+        result = frame.drop(columns=[column]).copy(deep=True)
     else:
-        global_operation = operation in {"Remove duplicates","Select row positions"}
+        global_operation = operation in {"Remove duplicates","Select row positions","Randomize rows"}
         if not global_operation:
             _column(frame, column)
         result = Transformation(operation, [] if global_operation else [column], value).preview(frame)
@@ -235,8 +515,13 @@ def _equal_cells(before, after):
 
 def preview_change(frame, operation, column="", value="", target="", task="classification"):
     """JSON-safe affected-row before/after preview, with an operations replay record."""
-    proposed = apply_operation(frame, operation, column, value)
-    columns = [] if operation == "Remove duplicates" or not column else [column]
+    operation_value = value
+    if operation == "Normalize feature":
+        settings = _operation_settings(value)
+        params = settings if "center" in settings or "scale" in settings else normalization_parameters(frame, column, settings.get("method", "minmax"))
+        operation_value = json.dumps(params, allow_nan=False, separators=(",", ":"))
+    proposed = apply_operation(frame, operation, column, operation_value)
+    columns = [] if operation in {"Remove duplicates", "Randomize rows"} or not column else [column]
     bounds = []
     removed_rows = len(frame) - len(proposed)
     changed_cells = 0
@@ -247,13 +532,20 @@ def preview_change(frame, operation, column="", value="", target="", task="class
         mask = (frame[[column]] if column else frame).isna().any(axis=1).to_numpy(dtype=bool)
     elif operation == "Remove duplicates":
         mask = frame.duplicated(keep="first").to_numpy(dtype=bool)
+    elif operation == "Randomize rows":
+        mask = np.ones(len(frame), dtype=bool)
+        changed_cells = int((~_equal_cells(frame, proposed)).sum())
     elif operation == 'Select row positions':
-        import json
         positions=json.loads(value)
         mask=~np.isin(np.arange(len(frame)),positions)
     elif operation == "Filter rows":
         mask = ~frame[column].astype("string").str.contains(value, regex=False, case=False, na=False).to_numpy(dtype=bool)
-    elif operation in {"Drop columns", "Rename column"}:
+    elif operation == "Filter numeric range":
+        mask = ~numeric_range_mask(frame[column], _operation_settings(value))
+    elif operation == "One-hot encode":
+        mask = np.ones(len(frame), dtype=bool)
+        changed_cells = len(frame)
+    elif operation in {"Drop columns", "Rename column", "Remove sparse feature", "Remove constant feature"}:
         mask = np.ones(len(frame), dtype=bool)
     else:
         equal = _equal_cells(frame, proposed)
@@ -262,8 +554,10 @@ def preview_change(frame, operation, column="", value="", target="", task="class
     if operation == "Cap outliers (IQR)":
         changed_cells = int((~_equal_cells(frame, proposed)).sum())
     affected = np.flatnonzero(mask)
-    aligned = len(frame) == len(proposed) and operation!='Select row positions'
+    aligned = len(frame) == len(proposed) and operation not in {"Select row positions", "Randomize rows"}
     preferred_after = [value.strip()] if operation == "Rename column" else columns
+    if operation == "One-hot encode":
+        preferred_after = [name for name in proposed.columns if name.startswith(f"{column} = ")]
     after_positions = affected if aligned else np.arange(min(PREVIEW_LIMIT, len(proposed)))
     types = [{"column": str(c), "before": str(frame[c].dtype), "after": str(proposed[c].dtype)}
              for c in frame.columns if c in proposed and frame[c].dtype != proposed[c].dtype]
@@ -273,6 +567,13 @@ def preview_change(frame, operation, column="", value="", target="", task="class
                "removed_columns": max(0, len(frame.columns) - len(proposed.columns)),
                "before_missing": int(frame.isna().sum().sum()), "after_missing": int(proposed.isna().sum().sum()),
                "before_duplicates": int(frame.duplicated().sum()), "after_duplicates": int(proposed.duplicated().sum())}
+    if operation == 'Fill missing':
+        try:settings=json.loads(value) if value else {}
+        except (TypeError,json.JSONDecodeError):settings={}
+        requested=settings.get('method','auto') if isinstance(settings,dict) else 'auto'
+        numeric=pd.api.types.is_numeric_dtype(frame[column]) and not pd.api.types.is_bool_dtype(frame[column])
+        selected=('median' if numeric else 'most_frequent') if requested=='auto' else ('most_frequent' if requested=='mode' else requested)
+        summary['fill_method']={'median':'Median','mean':'Mean','most_frequent':'Most frequent','constant':'Constant'}.get(selected,'Automatic')
     if bounds:
         finite = proposed[column].replace([np.inf, -np.inf], np.nan)
         rule_after = ((finite < bounds[0]["lower"]) | (finite > bounds[0]["upper"])).fillna(False)
@@ -285,16 +586,190 @@ def preview_change(frame, operation, column="", value="", target="", task="class
     receipt = cleaning_receipt(frame, proposed, summary, column, operation)
     after_target = value.strip() if operation == 'Rename column' and target == column else target
     receipt['target_shift'] = target_shift(frame, proposed, target, task, after_target)
-    return {"receipt": receipt, "operation": {"operation": operation, "columns": columns, "value": value},
-            "operations": [{"operation": operation, "columns": columns, "value": value}],
+    if operation == "Randomize rows":
+        operation_value = json.dumps(_operation_settings(value) or {"seed": 42}, allow_nan=False, separators=(",", ":"))
+    elif operation == "De-normalize feature":
+        operation_value = json.dumps(_operation_settings(value), allow_nan=False, separators=(",", ":"))
+    elif operation in {"Discretize feature", "Remove sparse feature", "Remove constant feature", "One-hot encode"}:
+        operation_value = json.dumps(_operation_settings(value), allow_nan=False, separators=(",", ":"))
+    return {"receipt": receipt, "operation": {"operation": operation, "columns": columns, "value": operation_value},
+            "operations": [{"operation": operation, "columns": columns, "value": operation_value}],
             "column": column, "before": _preview(frame, affected, columns),
             "after": _preview(proposed, after_positions, preferred_after), "summary": summary,
             "bounds": bounds, "type_changes": types, "aligned_rows": aligned,
-            "after_scope": "Same active row positions after the proposed change." if aligned else
-                "First retained rows after removal; these are not aligned to the removed rows on the left.",
+            "after_scope": ("Rows are deterministically shuffled; positions intentionally differ." if operation == "Randomize rows" else
+                "Same active row positions after the proposed change." if aligned else
+                "The After table shows retained rows numbered by their positions in the proposed dataset; these are not aligned to the removed rows shown on the left because those records no longer exist."),
             "caution": caution, "exploratory": operation in EXPLORATORY_OPERATIONS,
             "note": "Preview only; no data has changed. At most 30 rows and 20 columns are displayed. "
                 "IQR after-counts use the original fences; refreshing analysis recomputes fences and may flag different values."}
+
+
+def preview_bulk_change(frame, kind, operation="", method="median", target="", task="classification"):
+    """Build one reversible preview for every current finding in a supported category."""
+    _check_frame(frame)
+    plan=[]
+    bounds=[]
+    changed_cells=0
+    fill_label=""
+    exploratory=False
+    target_missing=False
+    if kind=="missing":
+        columns=[str(c) for c in frame if frame[c].isna().any()]
+        if not columns:
+            raise ValueError("No missing values remain in the active dataset.")
+        target_missing=target in columns
+        if target_missing:
+            plan.append({"operation":"Drop missing rows","columns":[target],"value":""})
+        feature_columns=[c for c in columns if c!=target or not target_missing]
+        fitting_frame=apply_operation(frame,"Drop missing rows",target) if target_missing else frame
+        feature_columns=[c for c in feature_columns if fitting_frame[c].isna().any()]
+        empty_columns=[c for c in feature_columns if fitting_frame[c].isna().all()]
+        if empty_columns:
+            names=', '.join(empty_columns[:8])
+            raise ValueError(f"Cannot infer a fill value for entirely empty columns: {names}. Choose a constant or remove those columns first.")
+        numeric_method=method if method in {"median","mean","most_frequent"} else "median"
+        numeric_columns=[c for c in feature_columns if pd.api.types.is_numeric_dtype(fitting_frame[c]) and not pd.api.types.is_bool_dtype(fitting_frame[c])]
+        category_columns=[c for c in feature_columns if c not in numeric_columns]
+        if numeric_columns:
+            plan.append({"operation":"Fill missing","columns":numeric_columns,"value":json.dumps({"method":numeric_method},allow_nan=False)})
+        if category_columns:
+            plan.append({"operation":"Fill missing","columns":category_columns,"value":json.dumps({"method":"most_frequent"},allow_nan=False)})
+        title="Missing values"
+        action="Fill missing" if feature_columns else "Drop missing rows"
+        label="Fix all missing values"
+        numeric_label={"median":"Median","mean":"Mean","most_frequent":"Most frequent (mode)"}[numeric_method]
+        fill_label=f"{numeric_label} for numbers · most frequent for categories"
+        note=("Missing feature values are filled by column type. Rows missing the selected outcome are removed so labels are never guessed."
+              if target_missing else "Missing values are filled by column type. The selected outcome column is left unchanged.")
+        exploratory=bool(feature_columns)
+        mask=frame[columns].isna().any(axis=1).to_numpy()
+        changed_cells=sum(int(fitting_frame[c].isna().sum()) for c in feature_columns)
+        applied_operations=[step["operation"] for step in plan]
+    elif kind=="outliers":
+        if operation not in {"Cap outliers (IQR)","Remove outlier rows (IQR)"}:
+            raise ValueError("Choose whether to cap outliers or remove rows flagged by the IQR rule.")
+        columns=[]
+        combined=np.zeros(len(frame),dtype=bool)
+        for column in frame.select_dtypes(include="number").columns:
+            if pd.api.types.is_bool_dtype(frame[column]):
+                continue
+            current,evidence=iqr_evidence(frame,column)
+            if evidence["outlier_count"]:
+                columns.append(str(column));bounds.append(evidence);combined|=current
+        if not columns:
+            raise ValueError("No IQR outlier values remain in numeric columns.")
+        if operation=="Cap outliers (IQR)":
+            plan=[{"operation":"Cap outliers (IQR) across columns","columns":columns,"value":""}]
+        else:
+            plan=[{"operation":"Remove outlier rows (IQR) across columns","columns":columns,"value":""}]
+            if not (~combined).any():
+                raise ValueError("Every row is flagged by at least one selected column. No rows were removed; review the columns separately.")
+        title="Potential outliers";action=operation
+        label="Cap outliers across all flagged columns" if operation=="Cap outliers (IQR)" else "Remove rows flagged across all outlier columns"
+        note=("Each column uses its own current 1.5 × IQR limits. Capping preserves rows; the flagged values are limited to their column's fences."
+              if operation=="Cap outliers (IQR)" else "Rows flagged in any selected column are removed once. Each column's limits are calculated from the same original dataset.")
+        mask=combined
+        exploratory=True
+        applied_operations=[operation]
+    elif kind=="duplicates":
+        columns=[str(c) for c in frame.columns]
+        mask=frame.duplicated(keep="first").to_numpy(dtype=bool)
+        if not mask.any():
+            raise ValueError("No repeated rows remain in the active dataset.")
+        plan=[{"operation":"Remove duplicates","columns":[],"value":""}]
+        title="Repeated rows";action="Remove duplicates";label="Remove all repeated rows"
+        note="Exact duplicate records are removed together, keeping the first copy of each. Review whether repeated observations are meaningful before applying."
+        applied_operations=["Remove duplicates"]
+    elif kind in {"whitespace","equivalent_labels","infinity"}:
+        columns=[]
+        mask=np.zeros(len(frame),dtype=bool)
+        if kind=="infinity":
+            title="Infinite numeric values"
+            for column in frame.select_dtypes(include="number").columns:
+                current=frame[column].isin([np.inf,-np.inf]).to_numpy(dtype=bool)
+                if current.any():columns.append(str(column));mask|=current
+            plan=[{"operation":"Replace infinity with missing","columns":columns,"value":""}] if columns else []
+            action="Replace infinity with missing";label="Replace every infinite value"
+            note="Positive and negative infinity are replaced with missing values in every affected numeric column. Choose a missing-value strategy afterward; these values are not imputed in this step."
+            applied_operations=["Replace infinity with missing"]
+        else:
+            issue_title="Surrounding whitespace" if kind=="whitespace" else "Equivalent category labels"
+            title=issue_title
+            for column in frame.columns:
+                if not (pd.api.types.is_object_dtype(frame[column]) or pd.api.types.is_string_dtype(frame[column]) or isinstance(frame[column].dtype,pd.CategoricalDtype)):
+                    continue
+                evidence=label_masks(frame[column])
+                key="whitespace" if kind=="whitespace" else "equivalent"
+                current=evidence[key].to_numpy(dtype=bool)
+                if current.any():columns.append(str(column));mask|=current
+            if kind=="whitespace":
+                plan=[{"operation":"Trim whitespace","columns":columns,"value":""}] if columns else []
+                action="Trim whitespace";label="Trim whitespace in all affected columns"
+                note="Leading and trailing spaces are removed in every affected text column. The preview shows example rows; Apply covers the full dataset."
+                applied_operations=["Trim whitespace"]
+            else:
+                plan=([{"operation":"Trim whitespace","columns":columns,"value":""},
+                       {"operation":"Lowercase labels","columns":columns,"value":""}] if columns else [])
+                action="Standardize category labels";label="Standardize all flagged category columns"
+                note="Trims spaces and lowercases labels across every affected column. This can merge distinct categories; review the preview and label meaning first."
+                applied_operations=["Trim whitespace","Lowercase labels"]
+        if not columns:
+            raise ValueError("No matching values remain in the active dataset.")
+    else:
+        raise ValueError("Choose a supported bulk cleaning action.")
+
+    if not plan:
+        raise ValueError("No eligible changes were found.")
+    operation_label=action
+    replay=json.dumps({"batch_operations":plan},ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    combined_operation={"operation":operation_label,"columns":columns,"value":replay,"label":label}
+    replay_plan=[{"operation":operation_label,"columns":columns,"value":replay}]
+    proposed=Transformation(**replay_plan[0]).preview(frame)
+    if proposed.empty or not len(proposed.columns):
+        raise ValueError("This bulk fix would remove every row or column.")
+    removed_rows=len(frame)-len(proposed)
+    positions=np.flatnonzero(mask)
+    aligned=removed_rows==0
+    if aligned:
+        equal=_equal_cells(frame,proposed)
+        changed_cells=int((~equal).sum())
+        if kind!="missing":
+            positions=np.flatnonzero((~equal).any(axis=1))
+        after_positions=positions
+    else:
+        after_positions=np.arange(min(PREVIEW_LIMIT,len(proposed)))
+    summary={"before_rows":len(frame),"after_rows":len(proposed),"before_columns":len(frame.columns),
+             "after_columns":len(proposed.columns),"affected_rows":int(len(positions)),
+             "changed_cells":changed_cells,"removed_rows":max(0,removed_rows),
+             "removed_columns":max(0,len(frame.columns)-len(proposed.columns)),
+             "before_missing":int(frame.isna().sum().sum()),"after_missing":int(proposed.isna().sum().sum()),
+             "before_duplicates":int(frame.duplicated().sum()),"after_duplicates":int(proposed.duplicated().sum())}
+    if fill_label:
+        summary["fill_method"]=fill_label
+    if bounds:
+        remaining=[]
+        for item in bounds:
+            series=proposed[item["column"]].replace([np.inf,-np.inf],np.nan)
+            remaining.append(int(((series<item["lower"])|(series>item["upper"])).fillna(False).sum()))
+        summary["outliers_before"]=sum(item["outlier_count"] for item in bounds)
+        summary["outliers_after_original_bounds"]=sum(remaining)
+    receipt=cleaning_receipt(frame,proposed,summary,columns[0] if columns else "",operation_label)
+    receipt["scope"]="Bulk preview covering every currently eligible finding in the selected category."
+    receipt["requires_training_fold_fit"]=exploratory
+    receipt["warnings"].append(note)
+    receipt["target_shift"]=target_shift(frame,proposed,target,task)
+    return {"receipt":receipt,"operation":combined_operation,"operations":replay_plan,
+            "column":columns[0] if columns else "","before":_preview(frame,positions,columns),
+            "after":_preview(proposed,after_positions,columns),"summary":summary,"bounds":bounds,
+            "type_changes":[{"column":str(c),"before":str(frame[c].dtype),"after":str(proposed[c].dtype)}
+                            for c in frame.columns if c in proposed and frame[c].dtype!=proposed[c].dtype],
+            "aligned_rows":aligned,
+            "after_scope":"The After table shows retained rows; row positions change because duplicate, missing-answer or outlier rows were removed." if not aligned else "The same active row positions are shown after the proposed change.",
+            "caution":note+" Whole-dataset cleaning is exploratory; use training-only preprocessing for model evaluation.",
+            "exploratory":exploratory,"note":"Preview only; no data has changed. At most 30 rows and 20 columns are displayed.",
+            "bulk":{"title":title,"action":action,"columns":columns,"note":note,
+                    "applied_operations":applied_operations}}
 
 
 def cleaning_receipt(before, after, summary, column, operation):

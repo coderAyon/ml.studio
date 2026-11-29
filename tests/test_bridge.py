@@ -1,12 +1,21 @@
 """Contracts at the local HTML/Python boundary, including network isolation."""
 import json
+import time
 import pandas as pd
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QEventLoop,QTimer,QUrl
 from PySide6.QtWidgets import QApplication
 from mlstudio.app import MainWindow
 from mlstudio.desktop import ASSETS, StudioBridge, allowed_url
 from mlstudio.data import DatasetVersions
 from mlstudio.analyzer import analyze
+
+
+def wait_for_idle(controller, timeout=10):
+    app=QApplication.instance();deadline=time.monotonic()+timeout
+    while controller.busy and time.monotonic()<deadline:
+        loop=QEventLoop();QTimer.singleShot(10,loop.quit);loop.exec()
+    app.processEvents()
+    assert not controller.busy, "Background operation did not finish in time."
 
 
 def controller_with_data(tmp_path):
@@ -38,6 +47,27 @@ def test_bridge_snapshot_preview_and_allowlist(tmp_path):
     controller.close()
 
 
+def test_delete_history_command_removes_only_the_selected_run(tmp_path):
+    app, controller, bridge = controller_with_data(tmp_path)
+    controller.store.add('KNN', {'metrics': {'Accuracy': .8}, 'metadata': {'algorithm': 'KNN'}})
+    controller.store.add('Random Forest', {'metrics': {'Accuracy': .9}, 'metadata': {'algorithm': 'Random Forest'}})
+    before = bridge.snapshot()['experiments']
+    removed_id = before[0]['id']
+    notices = []
+    bridge.notice.connect(lambda text: notices.append(json.loads(text)))
+
+    bridge.command('delete_experiment', json.dumps({'id': removed_id}))
+
+    after = bridge.snapshot()['experiments']
+    assert [item['algorithm'] for item in after] == ['KNN']
+    assert after[0]['id'] != removed_id
+    assert controller.dataset is not None
+    assert controller.result is None
+    assert notices[-1]['kind'] == 'success'
+    assert 'active session model is unchanged' in notices[-1]['message']
+    controller.close()
+
+
 def test_empty_numeric_dashboard_and_offline_urls(tmp_path):
     app, controller, bridge = controller_with_data(tmp_path)
     controller.dataset = DatasetVersions(pd.DataFrame({"empty": [float('nan')]*3}))
@@ -55,14 +85,17 @@ def test_target_and_task_changes_invalidate_the_cleaning_receipt(tmp_path):
     payload = json.dumps({'operation': 'Trim whitespace', 'column': 'name'})
     bridge.command('configure', '{"target":"name"}')
     bridge.command('preprocess_preview', payload)
+    wait_for_idle(controller)
     assert bridge.snapshot()['preprocessing']['preview']['receipt']['target_shift']['target'] == 'name'
     bridge.command('configure', '{"target":"x"}')
     assert bridge.snapshot()['preprocessing']['preview'] is None
 
     bridge.command('preprocess_preview', payload)
+    wait_for_idle(controller)
     bridge.command('task', '{"task":"regression"}')
     assert bridge.snapshot()['preprocessing']['preview'] is None
     bridge.command('preprocess_preview', payload)
+    wait_for_idle(controller)
     assert bridge.snapshot()['preprocessing']['preview']['receipt']['target_shift']['status'] == 'numeric'
     controller.close()
 

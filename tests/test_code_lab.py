@@ -28,14 +28,32 @@ def test_ipynb_round_trip_preserves_code_and_markdown_but_not_stale_outputs():
         },
     ]
     serialized = encode_ipynb(cells)
+    assert serialized["nbformat_minor"] == 5
+    assert [cell["id"] for cell in serialized["cells"]] == [cell["id"] for cell in cells]
 
     imported = decode_ipynb(json.dumps(serialized).encode("utf-8"))
 
     assert [cell["type"] for cell in imported] == ["markdown", "code"]
+    assert [cell["id"] for cell in imported] == [cell["id"] for cell in cells]
     assert imported[0]["source"] == "# Notes\nA short explanation."
     assert imported[1]["source"] == "answer = 6 * 7\nanswer"
     assert imported[1]["outputs"] == []
     assert imported[1]["execution_count"] is None
+
+
+def test_import_repairs_missing_invalid_and_duplicate_cell_ids():
+    document = {"nbformat": 4, "cells": [
+        {"cell_type": "code", "id": "valid_123", "source": "1"},
+        {"cell_type": "code", "id": "valid_123", "source": "2"},
+        {"cell_type": "markdown", "id": "../invalid", "source": "note"},
+        {"cell_type": "code", "source": "3"},
+    ]}
+    imported = decode_ipynb(json.dumps(document).encode())
+    exported = encode_ipynb(imported)
+    ids = [cell["id"] for cell in exported["cells"]]
+    assert ids[0] == "valid_123"
+    assert len(set(ids)) == 4
+    assert all(value.startswith("cell-") for value in ids[1:])
 
 
 @pytest.mark.parametrize(
@@ -226,6 +244,8 @@ def test_kernel_runs_core_notebook_libraries_and_renders_seaborn_plot():
 def test_kernel_suggests_import_alias_and_missing_package_install_step():
     kernel = NotebookKernel()
     try:
+        # Simulate an unavailable optional package inside this temporary kernel.
+        kernel.execute("import sys\nsys.modules['xgboost'] = None")
         alias = next(item for item in kernel.execute("sns") ["outputs"] if item["kind"] == "error")
         missing = next(item for item in kernel.execute("import xgboost") ["outputs"] if item["kind"] == "error")
 
@@ -287,6 +307,7 @@ def test_kernel_suggests_the_python_import_name_for_an_installed_package_alias()
 def test_kernel_shows_where_to_install_a_missing_package_from_a_cell_error():
     kernel = NotebookKernel()
     try:
+        kernel.execute("import sys\nsys.modules['xgboost'] = None")
         error = next(item for item in kernel.execute("pip install xgboost")["outputs"] if item["kind"] == "error")
 
         assert "terminal command, not Python code" in error["suggestion"]

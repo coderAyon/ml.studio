@@ -3,6 +3,7 @@ cloudpickle==3.1.2
 colorama==0.4.6
 contourpy==1.4.0
 cycler==0.12.1
+et-xmlfile==2.0.0
 fonttools==4.67.0
 formulaic==1.2.2
 iniconfig==2.3.1
@@ -12,6 +13,7 @@ kiwisolver==1.5.1
 matplotlib==3.11.2
 narwhals==2.27.1
 numpy==2.5.4
+openpyxl==3.1.5
 packaging==26.3
 pandas==3.1.0
 patsy==1.0.3

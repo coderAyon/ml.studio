@@ -12,13 +12,11 @@ import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QRunnable, QSettings, Qt, QThreadPool, Signal
 from PySide6.QtGui import QAction, QColor, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget, QTableView, QTextBrowser, QVBoxLayout, QWidget)
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.figure import Figure
 
 from . import __version__
 from .branding import app_icon, set_windows_app_user_model_id
 from .analyzer import analyze, profile
-from .data import DatasetVersions, Transformation, load_csv
+from .data import DATASET_FILTER, EXCEL_EXTENSIONS, DatasetVersions, Transformation, excel_sheet_names, load_csv
 from .report import export_report
 from .storage import Store, user_directory
 from .training import ALGORITHMS, REGRESSION, TrainingResult, train, compare, cluster, predict
@@ -112,7 +110,8 @@ class WorkflowCanvas(QGraphicsView):
         for line in self.lines:
             self.scene().removeItem(line)
         self.lines = []
-        for a, b in self.graph.edges:
+        for edge in self.graph.edges:
+            a, b = edge[:2]
             start, end = self.items_by_id[a].sceneBoundingRect(), self.items_by_id[b].sceneBoundingRect()
             line = self.scene().addLine(start.center().x(), start.bottom(), end.center().x(), end.top(), QPen(QColor("#527ce0"), 2))
             line.setZValue(-1)
@@ -128,7 +127,7 @@ class WorkflowCanvas(QGraphicsView):
         from .workflow import PORTS
         if PORTS[self.graph.nodes[edge[0]]["type"]][1] != PORTS[self.graph.nodes[edge[1]]["type"]][0]:
             raise ValueError("These ports are incompatible.")
-        if any(b == edge[1] for a, b in self.graph.edges):
+        if any(link[1] == edge[1] for link in self.graph.edges):
             raise ValueError("This node already has an input connection.")
         self.graph.edges.append(edge)
         self.redraw_edges()
@@ -160,9 +159,12 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool(self)
         self.dataset = None
         self.source = None
+        self.import_options = {}
         self.issues = []
         self.result = None
         self.preparation = None
+        self.validation_options = None
+        self.business_config = {}
         self.workflow_sources = {}
         self.busy = False
         self.active_worker = None
@@ -286,9 +288,8 @@ class MainWindow(QMainWindow):
             options.addWidget(widget)
         self.button("Draw chart", self.draw_chart, options)
         charts.addLayout(options)
-        self.figure = Figure(figsize=(8, 5), tight_layout=True)
-        self.plot = FigureCanvasQTAgg(self.figure)
-        charts.addWidget(self.plot)
+        self.chart_layout = charts
+        self.figure = self.plot = None
 
         lab = self.page("Model Lab", "Preprocessing is fitted on training rows only. Classification uses a stratified 75/25 holdout, seed 42. Models use library defaults.")
         form = QFormLayout()
@@ -375,12 +376,14 @@ class MainWindow(QMainWindow):
             raise ValueError("Import a dataset first.")
         return self.dataset.current
 
-    def import_csv(self, advanced=False):
-        path, _ = QFileDialog.getOpenFileName(self, "Import dataset", "", "CSV / Weka ARFF (*.csv *.tsv *.txt *.arff);;All files (*)")
+    def import_csv(self, advanced=False, path=None):
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import dataset", "", DATASET_FILTER)
         if not path:
             return
         options = {"delimiter": None, "encoding": "utf-8-sig", "header": True, "decimal": "."}
-        if advanced and Path(path).suffix.lower() != '.arff':
+        suffix = Path(path).suffix.lower()
+        if advanced and suffix not in EXCEL_EXTENSIONS | {'.arff', '.json'}:
             dialog = QDialog(self)
             dialog.setWindowTitle("CSV import options")
             form = QFormLayout(dialog)
@@ -403,7 +406,10 @@ class MainWindow(QMainWindow):
             self.source, self.import_options = path, options
             self.active_project_path = None
             self.preparation = None
+            self.validation_options = None
+            self.business_config = {}
             self.dataset, self.issues, self.result = versions, issues, None
+            self.store.remember("dataset", path)
             self.refresh_data()
             self.navigation.setCurrentRow(2)
 
@@ -415,7 +421,20 @@ class MainWindow(QMainWindow):
             versions.describe()  # Exact profile is computed on this worker, once per revision.
             versions.guidance(previous_target if previous_target in frame else '',previous_task)
             return versions, analyze(frame)
-        self.background(read, loaded, "Loading and analyzing CSV…")
+        if suffix in EXCEL_EXTENSIONS:
+            def choose_sheet(names):
+                if len(names) == 1:
+                    name = names[0]
+                else:
+                    name, accepted = QInputDialog.getItem(self, 'Import Excel worksheet',
+                                                          'Worksheet', names, 0, False)
+                    if not accepted:
+                        return
+                options['sheet_name'] = name
+                self.background(read, loaded, 'Loading and profiling the worksheet…')
+            self.background(lambda: excel_sheet_names(path), choose_sheet, 'Reading worksheet names…')
+        else:
+            self.background(read, loaded, "Loading and profiling the dataset…")
 
     def refresh_data(self):
         if self.dataset is None:
@@ -495,6 +514,13 @@ class MainWindow(QMainWindow):
 
     def draw_chart(self):
         frame = self.require_data().head(10000)
+        if self.plot is None:
+            from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+            from matplotlib.figure import Figure
+
+            self.figure = Figure(figsize=(8, 5), tight_layout=True)
+            self.plot = FigureCanvasQTAgg(self.figure)
+            self.chart_layout.addWidget(self.plot)
         self.figure.clear()
         ax = self.figure.add_subplot(111)
         kind, x, y = self.chart_type.currentText(), self.chart_x.currentText(), self.chart_y.currentText()
@@ -526,30 +552,35 @@ class MainWindow(QMainWindow):
     def train_model(self):
         return self.train_with_split(.25)
 
-    def train_with_split(self, test_size=.25,parameters=None,tune=False):
+    def train_with_split(self, test_size=.25,parameters=None,tune=False,allow_exploratory_cleaning=False,validation=None,preparation=None,on_complete=None):
         frame = self.require_data()
-        from .training_prep import assert_evaluation_ready
-        assert_evaluation_ready(self.dataset)
+        from .preparation_options import assert_evaluation_ready
+        exploratory_cleaning=assert_evaluation_ready(self.dataset,allow_exploratory=allow_exploratory_cleaning)
         target, algorithm = self.target.currentText(), self.algorithm.currentText()
         self.result = None
         self.metrics.clear()
         self.model_info.clear()
-        preparation=copy.deepcopy(self.preparation)
-        self.background(lambda: train(frame, target, algorithm,test_size=test_size,preparation=preparation,parameters=parameters,tune=tune), self.training_done, "Training and testing model locally…")
+        preparation=copy.deepcopy(self.preparation if preparation is None else preparation)
+        def complete(result):
+            experiment_id = self.training_done(result)
+            if on_complete is not None:
+                on_complete(experiment_id)
+        self.background(lambda: train(frame, target, algorithm,test_size=test_size,preparation=preparation,parameters=parameters,tune=tune,exploratory_cleaning=exploratory_cleaning,validation=validation), complete, "Training and testing model locally…")
 
     def training_done(self, result):
         self.result = result
         payload = {"metrics": result.metrics, "metadata": result.metadata}
-        self.store.add(result.metadata["algorithm"], payload)
+        experiment_id = self.store.add(result.metadata["algorithm"], payload, result.holdout_predictions)
         text = json.dumps(payload, indent=2)
         self.metrics.setPlainText(text)
         self.model_info.setPlainText(text)
         self.refresh_history()
+        return experiment_id
 
-    def compare_models(self):
+    def compare_models(self,allow_exploratory_cleaning=False):
         frame = self.require_data()
-        from .training_prep import assert_evaluation_ready
-        assert_evaluation_ready(self.dataset)
+        from .preparation_options import assert_evaluation_ready
+        exploratory_cleaning=assert_evaluation_ready(self.dataset,allow_exploratory=allow_exploratory_cleaning)
         regression = self.algorithm.currentText() in REGRESSION
         algorithms = [a for a in ALGORITHMS if (a in REGRESSION) == regression]
         target = self.target.currentText()
@@ -557,11 +588,11 @@ class MainWindow(QMainWindow):
         self.model_info.clear()
         def complete(results):
             for result in results:
-                self.store.add(result.metadata["algorithm"], {"metrics": result.metrics, "metadata": result.metadata})
+                self.store.add(result.metadata["algorithm"], {"metrics": result.metrics, "metadata": result.metadata}, result.holdout_predictions)
             self.metrics.setPlainText(json.dumps([{ "algorithm": r.metadata["algorithm"], "metrics": r.metrics, "training_seconds": r.metadata["seconds"]} for r in results], indent=2) + "\n\nIdentical holdout splits. This is exploratory comparison; use independent final data after selection. No winner is automatically selected.")
             self.refresh_history()
         preparation=copy.deepcopy(self.preparation)
-        self.background(lambda: compare(frame, target, algorithms,preparation=preparation), complete, "Comparing models on identical splits…")
+        self.background(lambda: compare(frame, target, algorithms,preparation=preparation,exploratory_cleaning=exploratory_cleaning), complete, "Comparing models on identical splits…")
 
     def cluster_data(self):
         frame = self.require_data()
@@ -585,7 +616,7 @@ class MainWindow(QMainWindow):
         frame = self.require_data()
         graph = copy.deepcopy(self.canvas.snapshot())
         target, algorithm = self.target.currentText(), self.algorithm.currentText()
-        from .training_prep import assert_evaluation_ready
+        from .preparation_options import assert_evaluation_ready
         assert_evaluation_ready(self.dataset)
         self.result = None
         self.metrics.clear()
@@ -596,7 +627,7 @@ class MainWindow(QMainWindow):
                     self.training_done(value)
                 elif isinstance(value,list):
                     for result in value:
-                        if isinstance(result,TrainingResult):self.store.add(result.metadata['algorithm'],{'metrics':result.metrics,'metadata':result.metadata})
+                        if isinstance(result,TrainingResult):self.store.add(result.metadata['algorithm'],{'metrics':result.metrics,'metadata':result.metadata},result.holdout_predictions)
                     self.refresh_history()
             self.statusBar().showMessage(f"Workflow completed: {len(results)} nodes")
         preparation=copy.deepcopy(self.preparation)
@@ -632,6 +663,7 @@ class MainWindow(QMainWindow):
             payload = {"version": 1, "source": str(Path(self.source).resolve()), "fingerprint": hashlib.sha256(Path(self.source).read_bytes()).hexdigest() if Path(self.source).is_file() else None, "import": self.import_options, "operations": self.dataset.log[:self.dataset.index], "workflow": {"nodes": graph.nodes, "edges": graph.edges}, "target": self.target.currentText(), "algorithm": self.algorithm.currentText()}
             payload['embedded_workflow_sources']=workflow_sources
             payload["preparation"] = self.preparation
+            payload['validation_design'] = self.validation_options
             payload['business_config']=getattr(self,'business_config',{})
             from .project_data import pack_frame
             payload['embedded_source']=pack_frame(self.dataset.versions[0])
@@ -645,6 +677,7 @@ class MainWindow(QMainWindow):
             if not recovery:
                 self.settings.setValue("lastProject", path)
                 self.active_project_path = path
+                self.store.remember("project", path)
 
     def open_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open project", "", "ML Studio (*.json)")
@@ -664,6 +697,8 @@ class MainWindow(QMainWindow):
                 or not isinstance(payload.get("business_config", {}), dict)):
             raise ValueError("Unsupported or corrupted project schema.")
         from .flow_engine import validate_flow
+        from .holdout import research_options
+        validation_options = research_options(payload.get('validation_design'))
         graph=validate_flow(payload.get("workflow"))
         embedded_workflow=payload.get('embedded_workflow_sources',{})
         if not isinstance(embedded_workflow,dict) or len(embedded_workflow)>60 or any(key not in graph.nodes or graph.nodes[key].get('type')!='Dataset' or graph.nodes[key].get('params',{}).get('source')!='file' for key in embedded_workflow):
@@ -680,19 +715,25 @@ class MainWindow(QMainWindow):
             versions = DatasetVersions(frame)
             for operation in payload["operations"]:
                 versions.apply(Transformation(**operation))
-            from .training_prep import validate_preparation
+            from .preparation_options import validate_preparation
             preparation=validate_preparation(payload.get("preparation"),versions.current.columns,payload.get("target"))
             from .project_data import unpack_frame
             workflow_frames={key:unpack_frame(value) for key,value in embedded_workflow.items()}
             for key,source_frame in workflow_frames.items():
                 if len(source_frame)>20000 or len(source_frame.columns)>300:
                     raise ValueError(f"Embedded CSV for workflow step {key} exceeds 20,000 rows or 300 columns.")
+            versions.describe()
+            task='regression' if payload.get('algorithm') in REGRESSION else 'classification'
+            versions.guidance(payload.get('target',''),task)
             return versions, analyze(versions.current), preparation, workflow_frames
         def loaded(value):
             self.dataset, self.issues, self.preparation, self.workflow_sources = value
+            self.validation_options = validation_options
             business_config=payload.get('business_config',{})
             self.business_config=business_config if isinstance(business_config,dict) else {}
             self.active_project_path = None if recovered else path
+            if not recovered:
+                self.store.remember("project", path)
             self.source, self.import_options = payload["source"], payload["import"]
             self.result = None
             self.canvas.restore(graph)
@@ -724,18 +765,23 @@ class MainWindow(QMainWindow):
     def save_model(self):
         from .model_io import save_model
         if self.result is None:raise ValueError('Train or load a model first.')
-        path,_=QFileDialog.getSaveFileName(self,'Save trained model','trained-model.mlmodel','ML Studio model (*.mlmodel)')
+        label = self.result.metadata.get("display_name", "trained-model")
+        filename = "".join(char if char.isalnum() or char in "-_ " else "_" for char in label).strip() or "trained-model"
+        path,_=QFileDialog.getSaveFileName(self,'Save trained model',filename+'.mlmodel','ML Studio model (*.mlmodel)')
         if not path:return
         self.protect_output(path)
         save_model(path,self.result)
+        self.store.remember("model", path)
         self.statusBar().showMessage('Trained pipeline saved. It can predict after reopening.')
 
-    def load_model(self):
+    def load_model(self, path=None):
         from .model_io import load_model
-        path,_=QFileDialog.getOpenFileName(self,'Open trained model','','ML Studio model (*.mlmodel)')
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,'Open trained model','','ML Studio model (*.mlmodel)')
         if not path:return
         def complete(result):
             self.result=result
+            self.store.remember("model", path)
             self.model_info.setPlainText(json.dumps(result.metadata,indent=2))
             self.statusBar().showMessage('Trained model loaded. Ready to predict a compatible CSV.')
         self.background(lambda:load_model(path),complete,'Loading saved prediction pipeline…')
@@ -788,9 +834,10 @@ QHeaderView::section { background: #edf2fa; padding: 8px; border: 0; }
 def main():
     directory = user_directory()
     logging.basicConfig(filename=directory / "mlstudio.log", level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    from .startup import splash_message
-    splash_message(QApplication.instance(), 'stage:Loading machine-learning tools')
+    from .startup import mark_startup
+    mark_startup(QApplication.instance(), 'controller_imported')
     from .desktop import ModernWindow
+    mark_startup(QApplication.instance(), 'web_engine_imported')
     set_windows_app_user_model_id()
     if QApplication.instance() is None:QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication(sys.argv)
@@ -894,10 +941,6 @@ def main():
         # Seed the hidden window with its final work-area size before its first
         # native show event; this prevents the small-window-to-maximized jump.
         window.setGeometry(screen.availableGeometry())
-    state = (window.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowMaximized
-    window.setWindowState(state)
     from .startup import ready
-    # Let the embedded page initialize under the splash. Reveal the maximized
-    # window only after the first real UI render, avoiding a flash and resize jump.
     ready(window)
     sys.exit(app.exec())

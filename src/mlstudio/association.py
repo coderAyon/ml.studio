@@ -3,6 +3,7 @@
 Each dataset row is one transaction. Missing selected cells contribute no item;
 all rows remain in the support denominator. No numeric binning is inferred.
 """
+from collections import Counter
 from itertools import combinations
 import math
 
@@ -18,6 +19,69 @@ MAX_ITEMSETS = 3_000
 MAX_CANDIDATES = 25_000
 MAX_RULE_CANDIDATES = 30_000
 MAX_TRANSACTION_MEMBERSHIPS = 1_000_000
+
+
+class _FPNode:
+    def __init__(self, item, parent=None):
+        self.item = item
+        self.parent = parent
+        self.children = {}
+        self.count = 0
+
+
+def _fp_counts(tids, row_count, minimum, length):
+    from .jobs import checkpoint
+    transactions = [[] for _ in range(row_count)]
+    for item, positions in tids.items():
+        if len(positions) >= minimum:
+            for pos in positions:
+                transactions[pos].append(item)
+    counts = {}
+    work = 0
+
+    def mine(paths, suffix):
+        nonlocal work
+        checkpoint()
+        frequencies = Counter()
+        for path, weight in paths:
+            for item in path:
+                frequencies[item] += weight
+        frequent = {item: n for item,n in frequencies.items() if n >= minimum}
+        root = _FPNode(None)
+        headers = {item: [] for item in frequent}
+        for path, weight in paths:
+            parent = root
+            ordered = sorted((item for item in path if item in frequent), key=lambda item: (-frequent[item], item))
+            work += len(ordered)
+            if work > MAX_TRANSACTION_MEMBERSHIPS:
+                raise ValueError("FP-Growth exceeded its local work budget. Raise support or choose fewer columns.")
+            for item in ordered:
+                node = parent.children.get(item)
+                if node is None:
+                    node = parent.children[item] = _FPNode(item, parent)
+                    headers[item].append(node)
+                node.count += weight
+                parent = node
+        for item, support in sorted(frequent.items(),key=lambda pair: (pair[1], -pair[0])):
+            pattern = (*suffix,item)
+            counts[tuple(sorted(pattern))] = support
+            if len(counts)>MAX_ITEMSETS:
+                raise ValueError("Too many frequent patterns. Raise support or choose fewer columns.")
+            if len(pattern) >= length:
+                continue
+            conditionals = []
+            for node in headers[item]:
+                parent, ancestors = node.parent, []
+                while parent.item is not None:
+                    ancestors.append(parent.item)
+                    parent = parent.parent
+                if ancestors:
+                    conditionals.append((ancestors,node.count))
+            if conditionals:
+                mine(conditionals,pattern)
+
+    mine(list(zip(transactions,[1]*row_count)), ())
+    return counts
 
 
 def _fraction(value, name):
@@ -40,7 +104,7 @@ def _item_value(value):
 
 
 def mine_rules(frame, config=None):
-    """Return real Apriori itemsets and rules without modifying the frame."""
+    """Return frequent itemsets and rules without modifying the frame."""
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError('Import data with at least two rows before finding association rules.')
     if not frame.columns.is_unique or any(not isinstance(c, str) for c in frame.columns):
@@ -50,6 +114,9 @@ def mine_rules(frame, config=None):
     config = config or {}
     if not isinstance(config, dict):
         raise ValueError('Choose valid association-rule settings.')
+    algorithm = config.get("algorithm", "apriori")
+    if algorithm not in ("apriori","fp_growth"):
+        raise ValueError("Choose Apriori or FP-Growth.")
     columns = config.get('columns', [])
     if (not isinstance(columns, list) or not 2 <= len(columns) <= MAX_COLUMNS
             or any(not isinstance(c, str) or c not in frame for c in columns)
@@ -102,7 +169,9 @@ def mine_rules(frame, config=None):
     frequent = {(item,): frozenset(rows) for item, rows in tids.items() if len(rows) >= minimum_count}
     counts = {items: len(rows) for items, rows in frequent.items()}
     candidate_count = 0
-    for length in range(2, min(max_length, len(columns)) + 1):
+    if algorithm=="fp_growth":
+        counts=_fp_counts(tids,n,minimum_count,min(max_length,len(columns)))
+    for length in range(2, min(max_length, len(columns)) + 1) if algorithm=="apriori" else ():
         previous = sorted(frequent)
         previous_keys = set(previous)
         current_memberships = sum(len(rows) for rows in frequent.values())
@@ -169,7 +238,7 @@ def mine_rules(frame, config=None):
     return {'rows': n, 'transaction_count': n, 'selected_columns': columns, 'item_count': len(item_ids),
         'minimum_count': minimum_count, 'frequent_itemsets': itemsets, 'total_rules': total_rules,
         'shown_rules': len(rules), 'truncated': total_rules > len(rules), 'rules': rules, 'table': table,
-        'config': {'columns': columns, 'min_support': support, 'min_confidence': confidence,
+        'config': {'algorithm': algorithm, 'columns': columns, 'min_support': support, 'min_confidence': confidence,
             'max_length': max_length, 'max_rules': max_rules, 'numeric_as_categories': numeric_as_categories},
         'note': 'Each row is one transaction; each observed selected cell is a column=value item. Missing cells add no item, but every row stays in the support denominator. Rules describe co-occurrence in this dataset, not causation or validated predictions.',
         'metric_notes': {'support': 'Share of all rows containing both sides.',

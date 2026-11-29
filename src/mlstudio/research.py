@@ -1,5 +1,5 @@
 """Local controlled research experiments with a reserved final test set."""
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 import hashlib
 import json
 import time
@@ -12,6 +12,7 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score, m
 from sklearn.model_selection import train_test_split, GroupShuffleSplit, GroupKFold, TimeSeriesSplit, StratifiedKFold, KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from .holdout import ResearchConfig, research_options
 from .training import ALGORITHMS, REGRESSION
 from .safety import safety_advice
 from .error_analysis import error_report
@@ -19,20 +20,6 @@ from .jobs import checkpoint
 from .evaluation import class_coverage
 
 VARIANTS={"baseline":"Saved preparation plan", "mean":"Saved plan + mean filling", "unscaled":"Saved plan without scaling", "indicator":"Saved plan + missing flags"}
-
-
-@dataclass
-class ResearchConfig:
-    target: str
-    task: str = "classification"
-    protocol: str = "random"
-    group: str = ""
-    time_column: str = ""
-    excluded: list[str] = field(default_factory=list)
-    folds: int = 3
-    repeats: int = 2
-    seed: int = 42
-    preparation: dict | None = None
 
 
 def _variant_preparation(variant, preparation):
@@ -167,7 +154,7 @@ class ResearchSession:
         self._check_candidate(algorithm)
         scores=[];metrics=[];durations=[];coverage_rows=[]
         labels=np.unique(self.y) if self.config.task=="classification" else None
-        parameters=pipeline_for(self.x.iloc[:1],algorithm,variant,self.config.seed,self.preparation).named_steps['model'].get_params()
+        parameters={}
         for i,(tr,va) in enumerate(self.folds):
             checkpoint()
             if progress:progress(f"{algorithm} / {VARIANTS[variant]} · fold {i+1}/{len(self.folds)}")

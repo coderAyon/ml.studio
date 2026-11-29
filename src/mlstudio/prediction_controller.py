@@ -37,7 +37,8 @@ class PredictionWorkspace:
         if result is None:raise ValueError('Train or open a saved model first.')
         if action=='prediction_import':
             options=self.bridge.prediction_options(data)
-            path,_=QFileDialog.getOpenFileName(self.bridge.parent(),'Choose prediction CSV','','CSV / Weka ARFF (*.csv *.tsv *.txt *.arff)')
+            from .data import DATASET_FILTER
+            path,_=QFileDialog.getOpenFileName(self.bridge.parent(),'Choose prediction data','',DATASET_FILTER)
             if not path:return
             def read():
                 frame=load_csv(path,**options)

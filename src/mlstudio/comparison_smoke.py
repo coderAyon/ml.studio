@@ -63,11 +63,11 @@ def run(directory):
         js("flowConnect('1','3');true");wait_for(w,"state.flow.outputs['3']?.status==='waiting'&&!state.busy")
         js("flowConnect('2','3');true");wait_for(w,"state.flow.outputs['3']?.status==='ready'&&!state.busy")
         assert b.flow.engine.values['3'].frame.score.iloc[0]==100
-        js("flowSelect('3');true");assert js("document.querySelector('.wf-settings').textContent.includes('Input 2')")
+        js("flowSelect('3');document.querySelector('[data-inspector-tab=settings]').click();true");assert js("document.querySelector('.wf-settings').textContent.includes('Input 2')")
         capture(w,out,'workflow')
         js("flowAdd('Group by',500,160);true");wait_for(w,"!!state.workflow.nodes['4']&&!state.busy&&!state.flow.stale")
         js("flowConnect('3','4');true");wait_for(w,"!state.busy&&!state.flow.stale")
-        js("flowSelect('4');document.querySelector('[data-flow-param=group]').value='group';document.querySelector('[data-flow-param=group]').dispatchEvent(new Event('change',{bubbles:true}));true")
+        js("flowSelect('4');document.querySelector('[data-inspector-tab=settings]').click();document.querySelector('[data-flow-param=group]').value='group';document.querySelector('[data-flow-param=group]').dispatchEvent(new Event('change',{bubbles:true}));true")
         wait_for(w,"state.flow.outputs['4']?.status==='ready'&&!state.busy")
         assert b.flow.engine.values['4'].frame.iloc[:,1].tolist()==[40,40]
         js("flowAdd('Pivot table',700,160);true");wait_for(w,"!!state.workflow.nodes['5']&&!state.busy&&!state.flow.stale")

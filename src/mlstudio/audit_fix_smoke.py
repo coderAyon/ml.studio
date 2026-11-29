@@ -39,7 +39,7 @@ def run(out=None):
     wait_for(w,'!!window.appState.model&&!window.appState.busy',timeout=60)
     assert c.result.metadata['parameters']['max_depth']==3
     expected=predict(c.result,frame.drop(columns='target'))
-    js("document.getElementById('model-tune').click();document.querySelector('[data-action=simple_train]').click();true")
+    js("const tune = document.getElementById('model-tune');tune.value='grid';tune.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-action=simple_train]').click();true")
     wait_for(w,'!!window.appState.model?.metadata?.tuning&&!window.appState.busy',timeout=60)
     assert c.result.metadata['tuning']['folds']==3
     expected=predict(c.result,frame.drop(columns='target'))

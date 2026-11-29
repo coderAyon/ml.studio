@@ -4,7 +4,7 @@
 .dv-evidence-strip b{color:var(--ink);font-variant-numeric:tabular-nums}.dv-flag-key{display:flex;align-items:center;gap:6px}.dv-flag-key i{width:8px;height:8px;border-radius:50%;background:#dc526c}
 .dv-matrix-scroll{overflow:auto;text-align:center;padding:10px}.dv-matrix-scroll svg{width:100%;max-width:860px;min-width:360px;display:block;margin:auto}.dv-matrix-scroll g:hover rect{stroke:var(--ink);stroke-width:2}
 .dv-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:18px;font-size:12px;padding:12px;color:var(--muted)}.dv-legend small{flex-basis:100%;text-align:center}
-.dv-result .dv-plot{background:var(--surface);border-radius:10px;margin:14px}.dv-observations{border-left:3px solid var(--purple);padding-left:15px}
+.dv-result .dv-plot{background:var(--surface);border-radius:10px;margin:14px}.dv-result .dv-scale-note{margin:0 23px 14px;font-size:11px}.dv-observations{border-left:3px solid var(--purple);padding-left:15px}
 .dv-result #linked-scatter circle{transition:opacity .12s,r .12s}.dv-result #linked-scatter circle:hover{opacity:1;stroke:var(--ink);stroke-width:1.5}
 .dv-chart-expanded .dv-result .dv-evidence-strip{flex-shrink:0}
 .dv-result{scroll-margin-top:76px}

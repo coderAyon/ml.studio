@@ -10,6 +10,10 @@ html:root .quiet-studio #content .prep-workspace{grid-template-columns:270px min
 
 .quiet-studio #content .empty-state{min-height:0;padding:24px 20px}.quiet-studio #content .empty-state h3{font-size:16px}.quiet-studio #content .empty-state p{font-size:12px;max-width:490px}.quiet-studio #content .empty-state .empty-icon{width:36px;height:36px;margin-bottom:12px}.quiet-studio .minimal-hub-card{padding:12px 7px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;box-shadow:none}.quiet-studio .minimal-hub-card .stat-icon{width:32px;height:32px;border-radius:6px}.quiet-studio .minimal-hub-card b{font-size:12px}.quiet-studio .minimal-hub-card small{font-size:11px;line-height:1.6}
 
+.saved-model-runs{margin:24px 0}.saved-model-runs>.panel-head{align-items:center}.saved-model-run-list{list-style:none;margin:0;padding:0 20px}.saved-model-run-list>li+li{border-top:1px solid var(--border)}.saved-model-run>summary{display:grid;grid-template-columns:36px minmax(180px,1fr) minmax(260px,1.25fr) auto;align-items:center;gap:12px;padding:14px 0;cursor:pointer;list-style:none}.saved-model-run>summary::-webkit-details-marker{display:none}.saved-model-run-number{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--purple-light);color:var(--purple);font-size:11px;font-weight:750}.saved-model-run-identity{display:grid;gap:4px;min-width:0}.saved-model-run-identity b{font-size:13px}.saved-model-run-identity small{overflow:hidden;color:var(--muted);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.saved-model-run-metrics{display:flex;gap:8px;flex-wrap:wrap}.saved-model-run-metrics>span{display:grid;gap:3px;min-width:75px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft)}.saved-model-run-metrics small{color:var(--muted);font-size:9px}.saved-model-run-metrics b{font-size:11px}.saved-model-run[open]>summary{border-bottom:1px solid var(--border)}.saved-model-run .model-result-detail{margin:0;padding:16px 0}.saved-model-run-footer{display:flex;justify-content:space-between;gap:12px;padding:12px 20px;border-top:1px solid var(--border);color:var(--muted);font-size:10px}.saved-model-runs .panel-head .actions{flex-wrap:wrap}
+@media(max-width:900px){.saved-model-run>summary{grid-template-columns:32px minmax(0,1fr) auto}.saved-model-run-metrics{grid-column:2/-1}.saved-model-run-footer{flex-direction:column}.saved-model-runs>.panel-head{align-items:flex-start}}
+.history-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;white-space:nowrap}.history-delete{color:var(--red,#b34f58)!important}.saved-model-run-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}.saved-model-run-item>.saved-model-run{min-width:0}.saved-model-delete{padding:8px 0!important}.saved-model-run-item:has(.saved-model-run[open]){align-items:start}.saved-model-run-item:has(.saved-model-run[open])>.saved-model-delete{margin-top:18px}@media(max-width:900px){.saved-model-run-item{grid-template-columns:minmax(0,1fr) auto;gap:8px}.saved-model-delete{font-size:11px!important}.history-actions{gap:8px}}
+
 /* Make preparation paths explicit and use the review panel for useful dataset context. */
 html:root .quiet-studio #content .preprocessing-page>.page-title{margin-bottom:12px}
 html:root .quiet-studio #content .preprocessing-page .prep-intro{align-items:flex-start;gap:12px;margin:0 0 13px}
@@ -35,6 +39,29 @@ html:root .quiet-studio #content .prep-filters{display:grid;grid-template-column
 html:root .quiet-studio #content .prep-filters .prep-filter{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);font-size:10px;line-height:1.3;text-align:left}
 html:root .quiet-studio #content .prep-filters .prep-filter.active{border-color:color-mix(in srgb,var(--purple) 45%,var(--border));background:var(--purple-light);color:var(--accent);font-weight:700}
 html:root .quiet-studio #content .prep-filters .prep-filter>b{display:grid;place-items:center;min-width:20px;height:18px;padding:0 4px;border-radius:5px;background:var(--surface-soft);color:var(--ink);font-size:9px;font-variant-numeric:tabular-nums}
+html:root .quiet-studio #content .prep-fix-panel{margin-top:17px;padding-top:14px;border-top:1px solid var(--line)}
+html:root .quiet-studio #content .prep-fix-panel h3{margin:0 0 9px;font-size:12px}
+html:root .quiet-studio #content .prep-action-note{margin:12px 0 0;padding:8px 10px;border-left:2px solid var(--purple);background:var(--surface-soft);font-size:10px;line-height:1.45;color:var(--muted)}
+html:root .quiet-studio #content .prep-fix-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+html:root .quiet-studio #content .prep-fix-option{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0;min-height:53px;padding:9px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer;font:inherit;transition:background .12s,border-color .12s}
+html:root .quiet-studio #content .prep-fix-option:hover:not(:disabled){border-color:color-mix(in srgb,var(--purple) 45%,var(--border));background:var(--purple-light)}
+html:root .quiet-studio #content .prep-fix-option:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+html:root .quiet-studio #content .prep-fix-option>span{display:grid;gap:3px;min-width:0}
+html:root .quiet-studio #content .prep-fix-option b{font-size:11px}
+html:root .quiet-studio #content .prep-fix-option small{color:var(--muted);font-size:9px;line-height:1.4}
+html:root .quiet-studio #content .prep-fix-option>.icon{width:14px;height:14px;flex:none;color:var(--purple)}
+html:root .quiet-studio #content .prep-fill-option{grid-column:1/-1;display:grid;gap:9px;cursor:default;align-items:stretch}
+html:root .quiet-studio #content .prep-fill-controls{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(140px,1fr) auto;gap:8px;align-items:end}
+html:root .quiet-studio #content .prep-fill-controls label{display:grid;gap:4px;min-width:0;color:var(--muted);font-size:10px}
+html:root .quiet-studio #content .prep-fill-controls select,.quiet-studio #content .prep-fill-controls input{width:100%;min-width:0;min-height:34px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--ink);font:inherit}
+html:root .quiet-studio #content .prep-fill-controls button{min-height:34px;margin:0;white-space:nowrap}
+html:root .quiet-studio #content .prep-fill-actions{display:flex;gap:6px;align-items:center}
+html:root .quiet-studio #content .prep-fill-actions .button{flex:1;min-width:0;padding-inline:9px;white-space:nowrap}
+html:root .quiet-studio #content .prep-no-fix{margin:13px 0 0;padding:10px 12px;border-left:2px solid var(--purple);background:var(--surface-soft);font-size:11px;line-height:1.5}
+html:root .quiet-studio #content .prep-preview-summary{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:9px;font-size:11px;color:var(--muted)}
+html:root .quiet-studio #content .prep-preview-summary b{color:var(--ink);font-size:12px}
+html:root .quiet-studio #content .prep-preview-note{margin:0 0 10px;color:var(--muted);font-size:10px;line-height:1.45}
+@media(max-width:1000px){html:root .quiet-studio #content .prep-fix-options{grid-template-columns:1fr}html:root .quiet-studio #content .prep-fill-controls{grid-template-columns:1fr}}
 html:root .quiet-studio #content .prep-issue-list{max-height:min(54vh,500px);gap:0}
 html:root .quiet-studio #content .prep-finding{align-items:center;padding:10px 8px}
 html:root .quiet-studio #content .prep-review .prep-empty{display:grid;gap:13px;padding:8px 2px;text-align:left}
@@ -66,6 +93,51 @@ html:root .quiet-studio #content .prep-preview-plan{justify-self:start;min-heigh
 @media(max-width:1150px){html:root .quiet-studio #content .prep-workspace{grid-template-columns:minmax(250px,330px) minmax(0,1fr)}}
 @media(max-width:900px){html:root .quiet-studio #content .prep-quick-actions,html:root .quiet-studio #content .prep-mode-notes{grid-template-columns:1fr}html:root .quiet-studio #content .prep-workspace{grid-template-columns:1fr}html:root .quiet-studio #content .prep-pipeline{grid-template-columns:repeat(2,minmax(0,1fr))}html:root .quiet-studio #content .prep-issue-list{max-height:340px}}
 @media(max-height:760px) and (min-width:901px){html:root .quiet-studio #content .prep-issue-list{max-height:390px}html:root .quiet-studio #content .prep-intro{margin-bottom:9px}html:root .quiet-studio #content .prep-quick-action{min-height:62px}}
+
+/* Use the full content width for issue cards until the user opens evidence. */
+html:root .quiet-studio #content .prep-workspace-list{display:block}
+html:root .quiet-studio #content .prep-workspace-list .prep-findings{position:static;width:100%}
+html:root .quiet-studio #content .prep-workspace-list .prep-issue-list{
+  grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:9px;
+  align-content:start;max-height:min(52vh,480px);overflow:auto;padding:4px;
+}
+html:root .quiet-studio #content .prep-workspace-list .prep-finding{min-height:76px;padding:12px 14px;border-radius:9px}
+html:root .quiet-studio #content .prep-workspace-evidence .prep-findings{position:sticky;top:85px}
+html:root .quiet-studio #content .prep-finding > span:not(.tag):not(.prep-finding-check){flex:1;min-width:0}
+html:root .quiet-studio #content .prep-finding small{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+}
+html:root .quiet-studio #content button.prep-finding::after{
+  content:'';width:6px;height:6px;flex:none;border:solid var(--muted);
+  border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);
+}
+html:root .quiet-studio #content button.prep-finding[aria-expanded=true]::after{
+  transform:translateY(2px) rotate(225deg);
+}
+#prep-issue-details > .panel-head{flex-wrap:wrap;gap:8px}
+.prep-inspected-columns{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:4px 16px;
+  max-height:12rem;overflow:auto;overflow-wrap:anywhere;margin:8px 0 0;padding:0 18px;
+}
+html:root .quiet-studio #content .prep-training-review{grid-column:1/-1}
+@media(max-width:900px){html:root .quiet-studio #content .prep-workspace-evidence .prep-findings{position:static}}
+html:root .quiet-studio #content .prep-outlier-group{min-width:0;border-bottom:1px solid var(--border)}
+html:root .quiet-studio #content .prep-outlier-group>summary{list-style:none;cursor:pointer}
+html:root .quiet-studio #content .prep-outlier-group>summary::-webkit-details-marker{display:none}
+html:root .quiet-studio #content .prep-outlier-group>summary::after{content:'⌄';margin-left:5px;color:var(--muted);font-size:13px}
+html:root .quiet-studio #content .prep-outlier-group[open]>summary::after{content:'⌃'}
+html:root .quiet-studio #content .prep-outlier-group[open]>summary{background:var(--purple-light)!important}
+html:root .quiet-studio #content .prep-outlier-children{display:grid;gap:3px;margin:2px 0 9px 14px;padding-left:9px;border-left:2px solid var(--border)}
+html:root .quiet-studio #content .prep-outlier-column{display:flex;align-items:center;justify-content:space-between;gap:9px;width:100%;min-width:0;padding:8px 9px;border:0;border-radius:6px;background:transparent;color:var(--ink);text-align:left;font:inherit}
+html:root .quiet-studio #content button.prep-outlier-column{cursor:pointer}
+html:root .quiet-studio #content .prep-outlier-column:hover,html:root .quiet-studio #content .prep-outlier-column.active{background:var(--purple-light)}
+html:root .quiet-studio #content .prep-outlier-column>span:not(.tag):not(.prep-finding-check){display:grid;gap:3px;min-width:0}
+html:root .quiet-studio #content .prep-outlier-column b{font-size:10px;overflow-wrap:anywhere}
+html:root .quiet-studio #content .prep-outlier-column small{color:var(--muted);font-size:9px}
+html:root .quiet-studio #content .prep-finding-complete{cursor:default;background:var(--surface-soft);border:1px solid color-mix(in srgb,#359278 28%,var(--border));border-radius:7px}
+html:root .quiet-studio #content .prep-finding-check{display:grid;place-items:center;flex:none;width:21px;height:21px;border-radius:50%;background:#ecf8f3;color:#27866d}
+html:root .quiet-studio #content .prep-finding-check .icon{width:13px;height:13px;stroke-width:2.4}
+html:root .quiet-studio #content .prep-outlier-column.prep-finding-complete{padding:7px 8px}
 
 .quiet-studio .hq-label{font-size:9px;font-weight:650;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}.quiet-studio .workspace-header h1{font-size:22px;letter-spacing:-.5px}
 

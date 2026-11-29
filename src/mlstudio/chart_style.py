@@ -8,7 +8,8 @@ def style_figure(figure, dark=False):
     figure.set_facecolor(paper)
     for axis in figure.axes:
         axis.set_facecolor(plot)
-        axis.title.set(fontsize=14, fontweight='bold', color=ink)
+        axis.title.set(fontsize=10 if axis.title.get_gid() == 'boxplot-panel-title' else 14,
+                       fontweight='bold', color=ink)
         axis.title.set_position((.5, 1.025))
         axis.xaxis.label.set(fontsize=10, color=muted)
         axis.yaxis.label.set(fontsize=10, color=muted)

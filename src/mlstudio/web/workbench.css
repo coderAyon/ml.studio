@@ -1,0 +1,132 @@
+/* Work areas share control spacing while keeping each tool's working surface. */
+.installed-workbenches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; align-items: start; }
+.workbench-entry { margin-bottom: 1rem; }
+.workbench-engine .panel-body { display: grid; gap: .9rem; justify-items: start; }
+.workbench-engine label { min-width: 0; max-width: 100%; }
+.workbench-engine .panel-body p { margin: 0; }
+.workbench-engine .workbench-dataset { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+.workbench-engine .workbench-dataset input { width: auto; }
+.workbench-outcome { width: 100%; }
+.workbench-outcome summary { cursor: pointer; }
+.workbench-outcome label { margin-top: .65rem; display: grid; gap: .3rem; }
+.workbench-engine .panel-head { flex-wrap: wrap; gap: .5rem; }
+html[data-theme] .quiet-studio #content {
+  --control-strip: color-mix(in srgb, var(--surface) 92%, var(--purple));
+  --selection-tint: color-mix(in srgb, var(--surface) 85%, var(--purple));
+}
+#content :is(.business-form, .dv-controls, .prep-toolbox .prep-settings-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+#content :is(.code-toolbar, .business-context, .wf-toolbar, .analysis-controls) {
+  background: var(--control-strip);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#content .wf-toolbar { border-radius: 10px 10px 0 0; }
+#content .wf-library-item { min-height: 36px; border-radius: 6px; }
+#content .wf-category { letter-spacing: .05em; }
+#content .wf-inspector-body { scrollbar-gutter: stable; }
+#content .code-cell {
+  border-radius: 10px;
+  box-shadow: none;
+}
+#content .code-cell-head { background: var(--control-strip); padding: 6px 12px; }
+#content .code-cell:focus-within { border-color: var(--purple); }
+#content .code-editor { font-family: Consolas, "Cascadia Mono", monospace; line-height: 1.6; }
+#content .dv-plot { background: var(--surface); border-radius: 10px; }
+#content :is(.prep-finding.active, .decision-model-tab.active) {
+  background: var(--selection-tint);
+  box-shadow: inset 3px 0 var(--purple);
+}
+#content :is(.model-all-metrics .metric, .business-kpi) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: none;
+  padding: 12px 15px;
+  font-variant-numeric: tabular-nums;
+}
+#content :is(.decision-matrix-table, .model-confusion-table, .prep-evidence-table, .code-table-wrap) {
+  font-variant-numeric: tabular-nums;
+}
+#content :is(.comparison-model-card, .decision-selected-result, .code-package-manager) {
+  box-shadow: none;
+  border-radius: 10px;
+}
+#content :is(.tool-link, .settings-row) {
+  padding: 12px 14px;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+}
+#content .tool-link:hover { background: var(--control-strip); }
+#content .settings-row { flex-wrap: wrap; }
+@media (max-width: 900px) {
+  #content :is(.business-report-heading, .decision-selected-heading, .wf-heading) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #content :is(.code-toolbar .actions, .analysis-controls, .business-filter-builder) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+#tool-finder-open { display: inline-flex; align-items: center; gap: 8px; }
+#tool-finder-open kbd {
+  padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; font-size: .78em; color: var(--muted);
+}
+#tool-finder-dialog {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  box-sizing: border-box; overflow: auto; padding: 16px;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 16px 64px rgb(19 12 36 / 25%);
+}
+#tool-finder-dialog::backdrop { background: rgb(20 16 32 / 42%); }
+.finder-head, .finder-search, #tool-finder-list button {
+  display: flex; align-items: center; gap: 10px;
+}
+.finder-head { justify-content: space-between; margin: 0 0 12px; }
+.finder-head h2 { margin: 0; font-size: 18px; }
+.finder-search {
+  border: 1px solid var(--border); border-radius: 8px; padding-inline: 10px;
+  background: var(--surface-soft);
+}
+.finder-search:focus-within { border-color: var(--purple); }
+#tool-finder-dialog #tool-finder-query {
+  flex: 1; min-width: 0; border: 0; outline: none; box-shadow: none;
+  padding: 11px 0; background: transparent; color: var(--ink); font: inherit;
+}
+#tool-finder-list { max-height: min(45vh, 360px); overflow: auto; margin-top: 10px; }
+#tool-finder-list button {
+  width: 100%; min-height: 38px; padding: 7px 10px; justify-content: space-between;
+  border: 0; border-radius: 6px; background: transparent; color: var(--ink);
+  font: inherit; text-align: start; cursor: pointer;
+}
+#tool-finder-list button:hover { background: var(--surface-soft); }
+#tool-finder-list button[aria-selected="true"] { background: var(--purple-light); }
+#tool-finder-list small, #tool-finder-empty { color: var(--muted); }
+@media (max-width: 900px) {
+  #tool-finder-open kbd { display: none; }
+}
+@media (max-width: 680px) {
+  #tool-finder-open .finder-label { display: none; }
+}
+
+.training-input-summary {
+  padding: 12px 14px; margin-block: 12px;
+  border: 1px solid var(--border); border-radius: 9px;
+}
+.training-input-summary > div {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.training-input-summary details { margin-top: 6px; }
+.training-input-summary summary { cursor: pointer; }
+.training-input-summary details p { overflow-wrap: anywhere; }

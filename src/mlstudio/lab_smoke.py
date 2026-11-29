@@ -19,7 +19,7 @@ def run():
     c.settings=QSettings(str(out/'preferences.ini'),QSettings.Format.IniFormat)
     window.resize(1500,1000);window.show()
     wait_for(window,"document.body.dataset.ready==='true'")
-    assert evaluate(window,"document.querySelector('#remove-dataset')?.disabled===true")
+    assert evaluate(window,"!document.querySelector('[data-action=remove_dataset]')")
     iris=load_iris(as_frame=True)
     df=iris.data.copy();df.columns=['sepal_length','sepal_width','petal_length','petal_width']
     df['species']=[iris.target_names[i] for i in iris.target]
@@ -28,8 +28,7 @@ def run():
     wait_for(window,'window.appState?.dataset?.rows===150')
     def js(script):return evaluate(window,script)
     js("studioUI.navigate('data');true")
-    assert js("document.querySelector('.dataset-management [data-action=remove_dataset]')?.disabled===false")
-    assert js("document.querySelector('#remove-dataset')?.disabled===false")
+    assert js("document.querySelectorAll('[data-action=remove_dataset]').length===1 && !document.querySelector('.studio-file-menu [data-action=remove_dataset]').disabled")
     assert js("document.querySelector('.dataset-insights').textContent.includes('Complete rows')")
     js("document.querySelector('#insight-row').value='2';document.querySelector('[data-action=inspect_row]').click();true")
     wait_for(window,"window.appState.row_detail?.position===2")

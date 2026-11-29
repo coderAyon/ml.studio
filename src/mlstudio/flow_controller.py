@@ -8,7 +8,10 @@ from PySide6.QtCore import QObject,Signal
 from PySide6.QtWidgets import QFileDialog
 from .flow_engine import FlowEngine,Packet,CATALOG,validate_flow
 from .training import TrainingResult
-from .training_prep import assert_evaluation_ready
+from .preparation_options import assert_evaluation_ready
+from .data import DATASET_FILTER
+from .jobs import JobCancelled
+from .workflow import PORTS, connection_ports
 
 
 class FlowCoordinator(QObject):
@@ -18,7 +21,7 @@ class FlowCoordinator(QObject):
         super().__init__(bridge);self.bridge=bridge;self.engine=FlowEngine();self.public={'nodes':{},'ready':0,'errors':0,'computed':0,'cached':0}
         self.last_signature=None;self.auto=True;self.progress.connect(self.on_progress)
         self.source_cache={}
-        self.active_node=self.running_signature=None
+        self.active_node=self.running_signature=self.cancelled_signature=None
 
     def signature(self):
         c=self.bridge.controller;g=c.canvas.snapshot()
@@ -36,20 +39,29 @@ class FlowCoordinator(QObject):
         return hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
 
     def state(self):
-        stale=self.signature()!=self.last_signature
+        signature=self.signature()
+        stale=signature!=self.last_signature
         return {'catalog':[{'type':k,'label':l,'group':g,'icon':ic} for k,l,g,ic in CATALOG],
             'outputs':{} if stale else self.public['nodes'],'last_outputs':self.public['nodes'] if not stale else {},
             'ready':self.public.get('ready',0) if not stale else 0,'errors':self.public.get('errors',0) if not stale else 0,
             'computed':self.public.get('computed',0),'cached':self.public.get('cached',0),'stale':stale,'auto':self.auto,
-            'active_node':self.active_node if getattr(self.bridge.controller,'busy',False) and self.signature()==self.running_signature else None,
-            'ports':{k:list(__import__('mlstudio.workflow',fromlist=['PORTS']).PORTS[k]) for k,_,_,_ in CATALOG}}
+            'active_node':self.active_node if getattr(self.bridge.controller,'busy',False) and signature==self.running_signature else None,
+            'cancelled':signature==self.cancelled_signature,
+            'ports':{kind:list(PORTS[kind]) for kind,_,_,_ in CATALOG},
+            'input_ports':{kind:connection_ports(kind) for kind,_,_,_ in CATALOG},
+            'output_ports':{kind:connection_ports(kind, output=True) for kind,_,_,_ in CATALOG}}
 
     def on_progress(self,key):
         # A lightweight progress message avoids replacing the DOM while a native drag is active.
         event=json.loads(key)
-        if event['signature']!=self.signature():return
+        if event['signature']!=self.running_signature or event['signature']!=self.signature():return
         self.active_node=event['node']
         self.bridge.on_status('Workflow · '+event['node']+' · computing connected step…')
+
+    def on_cancelled(self):
+        if self.running_signature is not None:
+            self.cancelled_signature = self.running_signature
+            self.active_node = self.running_signature = None
 
     def command(self,action,data):
         c=self.bridge.controller
@@ -58,7 +70,7 @@ class FlowCoordinator(QObject):
             if not node or node['type']!='Dataset':raise ValueError('Select an Import CSV node first.')
             if action=='flow_use_workspace':
                 c.require_data();node['params']={'source':'workspace'};self.run();return
-            path,_=QFileDialog.getOpenFileName(self.bridge.parent(),'Choose CSV for this node','','CSV / Weka ARFF (*.csv *.tsv *.txt *.arff)')
+            path,_=QFileDialog.getOpenFileName(self.bridge.parent(),'Choose a dataset for this node','',DATASET_FILTER)
             if not path:return
             from .data import load_csv,DatasetVersions
             from .analyzer import analyze
@@ -95,6 +107,10 @@ class FlowCoordinator(QObject):
         elif action=='flow_export':
             if self.signature()!=self.last_signature:raise ValueError('Run the current workflow before exporting its output.')
             value=self.engine.values.get(str(data.get('id')))
+            if isinstance(value,dict) and set(value)=={'train','test'}:
+                port=data.get('port')
+                if port not in ('train','test'):raise ValueError('Choose the Training or Test output to export.')
+                value=value[port]
             if isinstance(value,Packet):frame=value.imputed_preview if value.imputed_preview is not None else value.frame
             elif isinstance(value,pd.DataFrame):frame=value
             elif isinstance(value,dict) and 'table' in value:frame=pd.DataFrame(value['table']['data'],columns=value['table']['columns'])
@@ -109,7 +125,8 @@ class FlowCoordinator(QObject):
         c=self.bridge.controller;signature=self.signature()
         graph=copy.deepcopy(c.canvas.snapshot());payload={'nodes':graph.nodes,'edges':graph.edges}
         if not graph.nodes:self.public={'nodes':{},'ready':0,'errors':0};self.engine=FlowEngine();self.last_signature=signature;return
-        if signature==self.last_signature and not force:return
+        if not force and signature in (self.last_signature, self.cancelled_signature):return
+        self.cancelled_signature=None
         frame=c.dataset.current if c.dataset else None
         evaluation_error=None
         if c.dataset:
@@ -148,6 +165,8 @@ class FlowCoordinator(QObject):
                 if force:self.engine.cache.clear()
                 result=self.engine.run(payload,frame,target,algorithm,prep,{'workspace':dataset_key,'files':versions},lambda node:self.progress.emit(json.dumps({'signature':signature,'node':str(node)})),evaluation_error,sources,True)
                 return result,source_updates
+            except JobCancelled:
+                raise
             except Exception as exc:
                 self.engine.values={};self.engine.fitted=[]
                 return {'nodes':{key:{'status':'error','message':str(exc)} for key in graph.nodes},'ready':0,'errors':len(graph.nodes),'computed':0,'cached':0},{}
@@ -163,6 +182,6 @@ class FlowCoordinator(QObject):
                 workflow_sources.update({key:value.copy(deep=True) for key,value in source_updates.items()})
             self.public=result;self.last_signature=self.signature()
             for fitted in self.engine.fitted:
-                c.store.add(fitted.metadata['algorithm'],{'metrics':fitted.metrics,'metadata':fitted.metadata,'origin':'Reactive workflow'})
+                c.store.add(fitted.metadata['algorithm'],{'metrics':fitted.metrics,'metadata':fitted.metadata,'origin':'Reactive workflow'},fitted.holdout_predictions)
             if self.engine.fitted:c.refresh_history()
         self.bridge.research._background(work,'Connected workflow steps updated. Click a step to inspect its output.',complete)

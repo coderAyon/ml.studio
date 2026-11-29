@@ -9,6 +9,12 @@ let codeLabProjectDatasetKey = null;
 
 function codeLabOutput(output, cellId) {
   if (output.kind === 'stream') return `<pre class="code-stream ${output.name === 'stderr' ? 'stderr' : ''}">${esc(output.text)}</pre>`;
+  if (output.kind === 'package_install') {
+    const success = output.status === 'installed', running = output.status === 'installing', cancelled = output.status === 'cancelled';
+    const heading = running ? `Installing ${output.package}…` : success ? `${output.package} installed` : cancelled ? `Installation cancelled` : `Could not install ${output.package}`;
+    const note = running ? 'This cell is using ML Studio’s Python environment.' : success && output.needs_restart ? 'Restart the kernel before importing this package. Restarting clears variables and other cell outputs.' : success ? 'The package will be available when the kernel starts.' : cancelled ? 'Pip may have installed some files before stopping. Check the environment before retrying.' : 'Review the pip output and try again.';
+    return `<section class="code-package-cell-result ${success ? 'success' : running ? 'running' : cancelled ? 'cancelled' : 'error'}"><b>${esc(heading)}</b><p>${esc(note)}</p>${output.text ? `<details><summary>Package installer output</summary><pre>${esc(output.text)}</pre></details>` : ''}${success && output.needs_restart ? `<button class="button small" data-code-action="restart" ${state.busy ? 'disabled' : ''}>Restart kernel and load package</button>` : ''}</section>`;
+  }
   if (output.kind === 'error') {
     const suggestion = output.suggestion ? `<section class="code-suggestion"><div><b>Suggested fix or next step</b><p>${esc(output.suggestion)}</p></div>${output.corrected_source ? `<details><summary>Preview suggested code</summary><pre>${esc(output.corrected_source)}</pre></details>` : ''}${output.corrected_source || (output.install_package && state.code_lab?.can_install_packages) ? `<div class="code-suggestion-actions">${output.corrected_source ? `<button class="button small" data-code-action="apply-suggestion" data-cell-id="${esc(cellId)}" ${state.busy ? 'disabled' : ''}>Use suggestion</button>` : ''}${output.install_package && state.code_lab?.can_install_packages ? `<button class="button small" data-code-action="install-package" data-package="${esc(output.install_package)}" ${state.busy ? 'disabled' : ''}>Install ${esc(output.install_package)}</button>` : ''}</div>` : ''}</section>` : '';
     return `${suggestion}<details class="code-error"><summary>Technical details · ${esc(output.name || 'Python error')}</summary><pre>${esc(output.text)}</pre></details>`;
@@ -36,7 +42,7 @@ function codeLabPackageManager() {
     status = `<p class="code-install-status error" role="status">${install.status === 'cancelled' ? 'Installation cancelled.' : `Could not install ${esc(install.package)}.`} You can review the pip output below.</p>`;
   }
   const body = state.code_lab?.can_install_packages
-    ? `<label class="code-package-field">Python package name<input id="code-package-name" type="text" value="${esc(codeLabPackageDraft)}" placeholder="e.g. xgboost" autocomplete="off" spellcheck="false" ${state.busy ? 'disabled' : ''}></label><button class="button small primary" data-code-action="install-input-package" ${state.busy ? 'disabled' : ''}>${install?.status === 'installing' ? 'Installing…' : 'Install package'}</button><p class="hint">Enter only the package name, such as <code>xgboost</code>. Installs into ML Studio’s Python environment; internet may be needed. Only install packages you trust. Restart the kernel if it was already running.</p>${status}${install?.output ? `<details class="code-install-log"><summary>Package installer output</summary><pre>${esc(install.output)}</pre></details>` : ''}`
+    ? `<label class="code-package-field">Python package name<input id="code-package-name" type="text" value="${esc(codeLabPackageDraft)}" placeholder="e.g. xgboost" autocomplete="off" spellcheck="false" ${state.busy ? 'disabled' : ''}></label><button class="button small primary" data-code-action="install-input-package" ${state.busy ? 'disabled' : ''}>${install?.status === 'installing' ? 'Installing…' : 'Install package'}</button><p class="hint">Enter one plain package name, such as <code>xgboost</code>. You can also run <code>!pip install xgboost</code> or <code>%pip install xgboost</code> in a Python cell. Internet may be needed; restart the kernel if it was running.</p>${status}${install?.output ? `<details class="code-install-log"><summary>Package installer output</summary><pre>${esc(install.output)}</pre></details>` : ''}`
     : `<p class="hint">This packaged build cannot add Python packages at runtime. The package must be added to the pinned dependencies and included in a new build.</p>`;
   return `<details class="code-package-manager" ${install ? 'open' : ''}><summary>＋ Add a Python package <span>Install into this workspace</span></summary><div class="code-package-body">${body}</div></details>`;
 }
@@ -91,32 +97,51 @@ function codeLabProjectTools() {
   return `<details class="code-project-starter"><summary>${icon('code')}Start a complete ML project <span>Data checks · preprocessing · training · results</span></summary><div class="code-project-body"><p>Generate a reusable, dataset-aware notebook. Supervised starters compare models on training folds and hold the final test rows back for one evaluation. Clustering creates a separate unsupervised path.</p><div class="code-project-fields"><label>Project name<input id="code-project-name" maxlength="80" value="${esc(codeLabProjectNameDraft)}" placeholder="e.g. Customer churn study" ${state.busy || !dataset ? 'disabled' : ''}></label><label>Project goal<select id="code-project-task" ${state.busy || !dataset ? 'disabled' : ''}><option value="classification" ${task === 'classification' ? 'selected' : ''}>Classification · predict a category</option><option value="regression" ${task === 'regression' ? 'selected' : ''}>Regression · predict a number</option><option value="clustering" ${task === 'clustering' ? 'selected' : ''}>Clustering · discover groups</option></select></label><label id="code-project-target-wrap" ${task === 'clustering' ? 'hidden' : ''}>Outcome column<select id="code-project-target" ${state.busy || !dataset || !fields.length ? 'disabled' : ''}>${targetOptions || '<option value="">Import a dataset first</option>'}</select></label><button class="button primary" data-code-action="project-create" ${state.busy || !state.code_lab?.can_create_project ? 'disabled' : ''}>Create project notebook</button></div>${projectStatus}</div></details>`;
 }
 
-function renderCodeLab() {
+function renderCodeLab(extraPanel = "") {
   const cells = state.code_lab?.cells || [];
+  const importedFile = state.code_lab?.imported_file;
   const present = new Set(cells.map(cell => cell.id));
   for (const id of [...codeLabDrafts.keys()]) if (!present.has(id)) codeLabDrafts.delete(id);
   for (const cell of cells) if (!codeLabDrafts.has(cell.id)) codeLabDrafts.set(cell.id, cell.source || '');
   if (!present.has(codeLabActiveCell)) codeLabActiveCell = cells.find(cell => cell.type === 'code')?.id || cells[0]?.id || null;
   const notebookActions = `<button class="button small" data-code-action="project-open" ${state.busy ? 'disabled' : ''}>Open project ZIP</button><button class="button small" data-code-action="project-export" ${state.busy || !state.code_lab?.project ? 'disabled' : ''}>Save project ZIP</button><button class="button small" data-code-action="import" ${state.busy ? 'disabled' : ''}>Open .ipynb</button><button class="button small" data-code-action="export" ${state.busy ? 'disabled' : ''}>Save .ipynb</button>`;
+  const importedFileCard = importedFile ? `<section class="code-imported-file"><span class="code-imported-file-icon">${icon('file')}</span><div><small>OPEN IN CODE LAB · ${esc(importedFile.kind)}</small><b title="${esc(importedFile.name)}">${esc(importedFile.name)}</b></div><button class="button small" data-code-action="remove-imported-file" ${state.busy ? 'disabled' : ''}>Remove from Code Lab</button></section>` : '';
   const tools = `<div class="code-toolbar"><div class="actions"><button class="button small" data-code-action="add-code" ${state.busy || cells.length >= 100 ? 'disabled' : ''}>＋ Python cell</button><button class="button small" data-code-action="add-note" ${state.busy || cells.length >= 100 ? 'disabled' : ''}>＋ Note</button>${state.dataset?.source ? `<button class="text-link" data-code-action="insert-source" ${state.busy ? 'disabled' : ''}>Insert source CSV read code</button>` : ''}</div><div class="actions"><span class="code-kernel ${state.code_lab?.kernel_running ? 'active' : ''}"><i></i>${state.code_lab?.kernel_running ? 'Kernel running' : 'Kernel starts on Run'}</span><button class="button small primary" data-code-action="run-all" ${state.busy || !cells.some(cell => cell.type === 'code') ? 'disabled' : ''}>${state.busy ? 'Running…' : 'Run all'}</button><button class="button small" data-code-action="restart" ${state.busy ? 'disabled' : ''}>Restart kernel</button><button class="button small" data-code-action="clear" ${state.busy ? 'disabled' : ''}>Clear outputs</button></div></div>`;
   const body = cells.map((cell, index) => {
     const code = cell.type === 'code';
     const output = (cell.outputs || []).map(item => codeLabOutput(item, cell.id)).join('');
-    const count = cell.execution_count ? `[${num(cell.execution_count)}]` : '[ ]';
+    const packageStatus = (cell.outputs || []).find(item => item.kind === 'package_install')?.status;
+    const count = packageStatus ? (packageStatus === 'installed' ? '[pip ✓]' : packageStatus === 'installing' ? '[pip …]' : packageStatus === 'cancelled' ? '[pip ‖]' : '[pip !]') : cell.execution_count ? `[${num(cell.execution_count)}]` : '[ ]';
     const source = codeLabDrafts.get(cell.id) ?? cell.source ?? '';
     const stale = source !== (cell.source || '');
     return `<section class="code-cell ${code ? 'python' : 'markdown'} ${stale ? 'stale' : ''}" data-code-cell="${esc(cell.id)}"><header class="code-cell-head"><span class="code-cell-count">${count}</span><span class="code-cell-kind">${code ? 'Python' : 'Markdown note'}</span><span class="code-cell-spacer"></span>${code ? `<button class="button small" data-code-action="run" data-cell-id="${esc(cell.id)}" ${state.busy ? 'disabled' : ''}>▶ Run</button><span class="code-shortcut">Shift+Enter</span>` : ''}<button class="icon-button" data-code-action="move-up" data-cell-id="${esc(cell.id)}" title="Move cell up" ${state.busy || index === 0 ? 'disabled' : ''}>↑</button><button class="icon-button" data-code-action="move-down" data-cell-id="${esc(cell.id)}" title="Move cell down" ${state.busy || index === cells.length - 1 ? 'disabled' : ''}>↓</button><button class="icon-button" data-code-action="delete" data-cell-id="${esc(cell.id)}" title="Delete cell" ${state.busy || cells.length <= 1 ? 'disabled' : ''}>×</button></header><textarea class="code-editor" data-code-editor="${esc(cell.id)}" aria-label="${code ? 'Python code cell ' + (index + 1) : 'Markdown note cell ' + (index + 1)}" spellcheck="false" autocapitalize="off" autocomplete="off" ${state.busy ? 'disabled' : ''} placeholder="${code ? 'Write Python here. Use pd, np and plt, or import other installed packages.' : 'Write a Markdown note…'}">${esc(source)}</textarea>${output ? `<div class="code-output"><div class="code-stale-note">Output is from the previous version of this cell. Run it again to refresh.</div>${output}</div>` : ''}</section>`;
   }).join('');
-  return title('Code Lab', 'Write, run and save Python notebooks locally. Cells are never auto-executed.', notebookActions) + codeLabPackageManager() + tools + `<div class="code-notebook">${body || '<div class="panel">Add a Python cell to begin.</div>'}</div>`;
+  const files = studioDisclosure('notebook-files', icon('folder')+'Notebook files',
+    `<div class="studio-file-actions">${notebookActions}</div>`, 'studio-file-menu');
+  return title('Code Lab', 'Run Python cells in a shared local kernel.', files) + importedFileCard + extraPanel + codeLabPackageManager() + tools + `<div class="code-notebook">${body || '<div class="panel">Add a Python cell to begin.</div>'}</div>`;
 }
 
-window.studioPages = { ...(window.studioPages || {}), code_lab: renderCodeLab };
+const notebookTools = {
+  notebook_snippets: {label: 'Notebook snippets', terms: 'insert Python pandas fill missing drop columns command examples', panel: codeLabCommandGuide},
+  notebook_project: {label: 'Create project notebook', terms: 'guided project starter classification regression clustering ZIP', panel: codeLabProjectTools}
+};
+
+window.studioPages.code_lab = () => renderCodeLab();
+for (const [page, tool] of Object.entries(notebookTools)) {
+  window.studioPages[page] = () => {
+    const template = document.createElement('template');
+    template.innerHTML = tool.panel();
+    template.content.querySelector('details').open = true;
+    const back = pageButton('Back to notebook', 'arrow', 'code_lab');
+    return renderCodeLab(back + template.innerHTML);
+  };
+}
 const codeLabGroup = minimalGroup;
 const codeLabNavIndex = minimalNavigation.findIndex(([id]) => id === 'advanced');
 minimalNavigation.splice(codeLabNavIndex < 0 ? minimalNavigation.length : codeLabNavIndex, 0, ['code_lab', 'code', 'Code Lab']);
-minimalGroup = function (page) { return page === 'code_lab' ? 'code_lab' : codeLabGroup(page); };
+minimalGroup = function (page) { return page === 'code_lab' || notebookTools[page] ? 'code_lab' : codeLabGroup(page); };
 const codeLabLabel = minimalLabel;
-minimalLabel = function (page) { return page === 'code_lab' ? 'Code Lab' : codeLabLabel(page); };
+minimalLabel = function (page) { return notebookTools[page]?.label || (page === 'code_lab' ? 'Code Lab' : codeLabLabel(page)); };
 
 function codeLabCellsForSave() {
   return (state.code_lab?.cells || []).map(cell => ({ id: cell.id, type: cell.type, source: codeLabDrafts.get(cell.id) ?? cell.source ?? '' }));
@@ -207,6 +232,7 @@ document.addEventListener('click', event => {
     return;
   }
   if (action === 'import') return cmd('code_import');
+  if (action === 'remove-imported-file') return cmd('code_remove_imported_file');
   if (action === 'export') return cmd('code_export', { cells: codeLabCellsForSave() });
   if (action === 'project-open') return cmd('code_project_open');
   if (action === 'project-export') return cmd('code_project_export', { cells: codeLabCellsForSave() });

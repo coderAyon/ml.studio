@@ -1,5 +1,7 @@
 # Startup, explicit CSV sources and expanded workflows — 27 October 2026
 
+The launch timings and splash behavior below describe the earlier implementation. The [current startup verification](../DEVELOPMENT_STATUS.md) covers the workspace's first frame under the fading splash.
+
 ## Launch behavior
 
 The stable project-root EXE loads current source; it was not rebuilt. `main.py` shows a native animated launch window before importing the ML engine. Three Data → Prepare → Model tiles fly into the canvas and their connectors draw in as they settle. The splash stays visible for at least five seconds, then fades after the workspace is ready. Its local-socket handshake is asynchronous, and its animated status line shows which startup phase is active. A parent-side watchdog now reveals the maximized workspace after 45 seconds even if the web UI never reports ready. It has no fake progress bar or completion percentage. Any restored `Minimized` state is cleared at launch/reveal. Closing the owner still closes its splash immediately. A per-workspace local Qt socket permits one normal application instance: another launch activates the same maximized window instead of starting a second ML initialization. Smoke/audit command modes remain separate. Startup failures now write a traceback and show its location instead of silently disappearing in `pythonw`.

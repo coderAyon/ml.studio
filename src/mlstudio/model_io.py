@@ -22,7 +22,7 @@ def _check_fitted_components(estimator):
     from sklearn.utils.validation import check_is_fitted
     from sklearn.pipeline import Pipeline
     from sklearn.compose import ColumnTransformer
-    from .training_prep import BoundedFeatureSelector
+    from .training_prep import BoundedFeatureSelector, FoldTextVectorizer
     check_is_fitted(estimator)
     if isinstance(estimator, Pipeline):
         for _, step in estimator.steps:
@@ -34,12 +34,17 @@ def _check_fitted_components(estimator):
                 _check_fitted_components(transformer)
     elif isinstance(estimator, BoundedFeatureSelector):
         _check_fitted_components(estimator.selector_)
+    elif isinstance(estimator, FoldTextVectorizer):
+        _check_fitted_components(estimator.vectorizer_)
 
 
 def _validate_record(metrics, meta, pipeline=None):
     """Validate evidence before save/load; never infer missing provenance."""
     if not isinstance(meta, dict) or not isinstance(metrics, dict) or not metrics:
         raise ValueError('Missing model metadata or metrics. Retrain and save a new model.')
+    label = meta.get("display_name", "")
+    if not isinstance(label, str) or len(label) > 120:
+        raise ValueError("The saved model name is invalid.")
     features, columns, target = meta.get('features'), meta.get('dataset_columns'), meta.get('target')
     if (not _names(features) or len(features) > 200 or not _names(columns)
             or not isinstance(target, str) or target not in columns or target in features
@@ -51,11 +56,18 @@ def _validate_record(metrics, meta, pipeline=None):
     if any(not isinstance(meta.get(key), str) or not re.fullmatch('[0-9a-f]{64}', meta[key])
            for key in ('dataset_fingerprint', 'dataset_schema')):
         raise ValueError('Missing or invalid dataset identity. Retrain and save a new model.')
+    from .holdout import holdout_design
+    design = holdout_design(meta.get('validation'))
+    split_column = design['column']
+    if (split_column and (split_column not in columns or split_column in features or split_column == target)
+            or type(meta.get('exploratory_cleaning', False)) is not bool):
+        raise ValueError('Invalid recorded validation design.')
     training, testing, share = meta.get('training_rows'), meta.get('test_rows'), meta.get('test_size')
     if (type(training) is not int or type(testing) is not int or min(training, testing) < 1
             or not 8 <= training + testing <= 20000 or type(share) not in (float, int)
-            or not math.isfinite(share) or not .1 <= share <= .4
-            or testing != math.ceil((training + testing) * share)):
+            or not math.isfinite(share) or not .1 <= share <= .4 or testing > 8000
+            or (design['protocol'] == 'random' and testing != math.ceil((training + testing) * share))
+            or (design['protocol'] != 'random' and min(training, testing) < 2)):
         raise ValueError('Invalid recorded train/test split.')
     positions = meta.get('test_positions')
     if (not isinstance(positions, list) or len(positions) != testing
@@ -116,9 +128,13 @@ def _finite_float(value):
 
 # Explicitly audited application estimators, not names supplied by an archive.
 TRUSTED={'mlstudio.training_prep.FoldIQRCapper','mlstudio.training_prep.BoundedFeatureSelector',
+         'mlstudio.training_prep.FoldTextVectorizer',
          'sklearn.feature_selection._univariate_selection.f_classif','sklearn.feature_selection._univariate_selection.f_regression',
          'numpy.dtype','sklearn.tree._tree.Tree','sklearn.metrics._dist_metrics.EuclideanDistance64',
          'sklearn.neighbors._kd_tree.KDTree'}
+TRUSTED.update({'sklearn.feature_selection._univariate_selection.chi2',
+                'sklearn.feature_selection._mutual_info.mutual_info_classif',
+                'sklearn.feature_selection._mutual_info.mutual_info_regression'})
 
 
 def save_model(path,result):
@@ -161,8 +177,11 @@ def load_model(path):
         with zipfile.ZipFile(io.BytesIO(data)) as inner:
             if sum(i.file_size for i in inner.infolist())>500_000_000:raise ValueError('Expanded pipeline exceeds the memory limit.')
         unknown=set(sio.get_untrusted_types(data=data))
-        if unknown-TRUSTED:raise ValueError('Unsupported model types: '+', '.join(sorted(unknown-TRUSTED)))
-        pipeline=sio.loads(data,trusted=list(TRUSTED))
+        trusted = TRUSTED
+        if m['metadata']['algorithm'] in {'Neural Network', 'Neural Network Regressor'}:
+            trusted = trusted | {'sklearn.neural_network._stochastic_optimizers.AdamOptimizer'}
+        if unknown-trusted:raise ValueError('Unsupported model types: '+', '.join(sorted(unknown-trusted)))
+        pipeline=sio.loads(data,trusted=list(trusted))
         _validate_record(m['metrics'], m['metadata'], pipeline)
         return TrainingResult(pipeline,m['metrics'],m['metadata'])
     except (OSError,zipfile.BadZipFile,KeyError,TypeError,UnicodeError,RecursionError,json.JSONDecodeError) as exc:

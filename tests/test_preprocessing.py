@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from mlstudio.data import Transformation
 from mlstudio.preprocessing import inspect_finding, preview_change, apply_operation, iqr_evidence, EXPLORATORY_OPERATIONS
 
 
@@ -17,6 +18,45 @@ def finding(title, columns, count=1):
             "method": "test method", "explanation": "Explanation", "recommendation": "Review", "risk": "Caution"}
 
 
+def test_numeric_range_preview_replay_and_undo_keep_the_same_records():
+    from mlstudio.data import DatasetVersions
+
+    base = 2**53
+    frame = pd.DataFrame({"id": pd.array([base, base+1, base+2, None], dtype="Int64"),
+                          "label": list("abcd")}, index=[8, 8, 15, 3])
+    rule = json.dumps({"lower": str(base+1), "upper": str(base+2), "keep_missing": True})
+    preview = preview_change(frame, "Filter numeric range", "id", rule)
+    assert preview["before"]["positions"] == [1]
+    assert preview["before"]["data"][0][0] == str(base)
+    assert preview["after"]["data"][0][0] == str(base+1)
+    assert preview["summary"]["removed_rows"] == 1
+    assert not preview["exploratory"]
+    versions = DatasetVersions(frame)
+    versions.apply(Transformation(**preview["operation"]))
+    assert versions.current.label.tolist() == ["b", "c", "d"]
+    versions.undo()
+    pd.testing.assert_frame_equal(versions.current, frame)
+    versions.redo()
+    assert versions.current.label.tolist() == ["b", "c", "d"]
+
+
+@pytest.mark.parametrize("rule", [{}, {"lower": 2, "upper": 1}, {"upper": "NaN"},
+                                  {"lower": True}, {"lower": 1, "keep_missing": "yes"}])
+def test_numeric_range_rejects_invalid_rules(rule):
+    with pytest.raises(ValueError, match="bound|missing"):
+        apply_operation(sample(), "Filter numeric range", "value", json.dumps(rule))
+
+
+def test_numeric_filter_accepts_one_sided_bounds_and_rejects_non_numeric_columns():
+    frame = sample()
+    kept = apply_operation(frame, "Filter numeric range", "value", '{"upper": 2}')
+    assert kept.value.tolist() == [1., 2.]
+    with pytest.raises(ValueError, match="numeric column"):
+        apply_operation(frame, "Filter numeric range", "label", '{"lower": 1}')
+    with pytest.raises(ValueError, match="remove every row"):
+        apply_operation(frame, "Filter numeric range", "value", '{"upper": 0}')
+
+
 def test_outlier_evidence_has_exact_positions_and_original_index():
     frame = sample()
     result = inspect_finding(frame, finding("Potential outliers", ["value"]))
@@ -28,6 +68,7 @@ def test_outlier_evidence_has_exact_positions_and_original_index():
     assert result["bounds"][0]["lower"] == -2. and result["bounds"][0]["upper"] == 10.
     assert result["bounds"][0]["finite_count"] == 7
     assert result["bounds"][0]["infinite_count"] == 1
+    assert result["actions"] == ["Cap outliers (IQR)", "Remove outlier rows (IQR)"]
     json.dumps(result, allow_nan=False)
     pd.testing.assert_frame_equal(frame, sample())
 
@@ -56,6 +97,7 @@ def test_missing_infinity_whitespace_and_duplicate_evidence():
     missing = inspect_finding(frame, finding("Missing values", ["value"]))
     assert missing["affected_count"] == 1 and missing["preview"]["positions"] == [9]
     assert missing["automatic_training"]
+    assert missing["actions"] == ["Fill missing", "Drop missing rows"]
     infinity = inspect_finding(frame, finding("Infinite numeric values", ["value"]))
     assert infinity["preview"]["data"][0][0] == "Infinity"
     assert infinity["preview"]["positions"] == [8]
@@ -120,3 +162,89 @@ def test_preview_limits_and_unsafe_or_impossible_changes():
         apply_operation(pd.DataFrame({"x": [1]}), "Drop columns", "x")
     with pytest.raises(ValueError):apply_operation(frame, "Arbitrary operation", "x")
     with pytest.raises(ValueError):apply_operation(frame, "Trim whitespace", "absent")
+
+
+@pytest.mark.parametrize('method', ['minmax', 'standard', 'robust', 'maxabs'])
+def test_normalization_preview_saves_reversible_fitted_parameters(method):
+    from mlstudio.data import DatasetVersions, Transformation
+    from mlstudio.training_prep import assert_evaluation_ready
+
+    original = pd.DataFrame({'measurement': [1., 2., 4., 8.], 'target': ['a', 'a', 'b', 'b']})
+    preview = preview_change(original, 'Normalize feature', 'measurement', json.dumps({'method': method}))
+    normalization = Transformation(**preview['operations'][0])
+    normalized = normalization.preview(original)
+    assert normalized['measurement'].notna().all()
+    assert json.loads(normalization.value)['method'] == method
+    assert preview['summary']['after_missing'] == 0
+
+    versions = DatasetVersions(original)
+    versions.apply(normalization)
+    with pytest.raises(ValueError, match='full-data learned transformation'):
+        assert_evaluation_ready(versions)
+
+    inverse = Transformation('De-normalize feature', ['measurement'], normalization.value)
+    restored = inverse.preview(normalized)
+    np.testing.assert_allclose(restored['measurement'], original['measurement'])
+    versions.apply(inverse)
+    assert_evaluation_ready(versions)
+    pd.testing.assert_frame_equal(original, pd.DataFrame({'measurement': [1., 2., 4., 8.], 'target': ['a', 'a', 'b', 'b']}))
+
+
+def test_discretization_and_one_hot_encoding_preserve_missing_as_a_category():
+    frame = pd.DataFrame({'measurement': [1., 2., 3., 4., 5., 6., 7., 8.],
+                          'color': ['red', 'blue', None, 'red', 'blue', 'red', 'blue', 'red'],
+                          'target': [0, 1] * 4})
+    binned = preview_change(frame, 'Discretize feature', 'measurement', json.dumps({'method': 'quantile', 'bins': 4}))
+    assert binned['type_changes'][0]['after'].startswith('category')
+    assert set(binned['after']['data'][i][0] for i in range(len(binned['after']['data']))) <= {'Q1', 'Q2', 'Q3', 'Q4'}
+
+    encoded = preview_change(frame, 'One-hot encode', 'color', '{}')
+    proposed = Transformation(**encoded['operations'][0]).preview(frame)
+    assert set(proposed.columns) == {'measurement', 'color = blue', 'color = red', 'color = nan', 'target'}
+    assert proposed[['color = blue', 'color = red', 'color = nan']].sum(axis=1).tolist() == [1] * len(frame)
+    assert encoded['summary']['after_columns'] == len(frame.columns) + 2
+
+
+def test_one_hot_encoding_keeps_mixed_and_missing_category_labels_unique():
+    frame = pd.DataFrame({'category': ['1', 1, 'nan', None], 'target': [0, 1, 0, 1]})
+    preview = preview_change(frame, 'One-hot encode', 'category', '{}')
+    proposed = Transformation(**preview['operations'][0]).preview(frame)
+    names = [name for name in proposed if name.startswith('category = ')]
+    assert len(names) == 4
+    assert len(set(names)) == 4
+    assert proposed[names].sum(axis=1).tolist() == [1, 1, 1, 1]
+
+
+def test_saved_inverse_scaling_tracks_renames_and_is_cleared_when_feature_is_replaced():
+    from mlstudio.preprocessing import active_normalizations
+
+    params = json.dumps({'method': 'minmax', 'column': 'measurement', 'center': 2., 'scale': 4.})
+    log = [
+        {'operation': 'Normalize feature', 'columns': ['measurement'], 'value': params},
+        {'operation': 'Rename column', 'columns': ['measurement'], 'value': 'measure'},
+    ]
+    active = active_normalizations(log)
+    assert list(active) == ['measure']
+    assert active['measure']['column'] == 'measure'
+    assert active_normalizations(log + [
+        {'operation': 'One-hot encode', 'columns': ['measure'], 'value': '{}'},
+    ]) == {}
+
+
+def test_row_randomization_is_seeded_and_feature_removal_is_explicit():
+    frame = pd.DataFrame({'id': range(10), 'sparse': [None] * 6 + [1, 2, 3, 4],
+                          'constant': ['x'] * 10, 'target': [0, 1] * 5})
+    shuffled = preview_change(frame, 'Randomize rows', value=json.dumps({'seed': 17}))
+    result = Transformation(**shuffled['operations'][0]).preview(frame)
+    pd.testing.assert_frame_equal(result, Transformation(**shuffled['operations'][0]).preview(frame))
+    assert shuffled['after_scope'].startswith('Rows are deterministically shuffled')
+    assert set(result['id']) == set(frame['id'])
+
+    removed_sparse = apply_operation(frame, 'Remove sparse feature', 'sparse', json.dumps({'minimum_missing_fraction': .5}))
+    assert 'sparse' not in removed_sparse
+    removed_constant = apply_operation(frame, 'Remove constant feature', 'constant', '{}')
+    assert 'constant' not in removed_constant
+    with pytest.raises(ValueError, match='below the selected'):
+        apply_operation(frame, 'Remove sparse feature', 'id', json.dumps({'minimum_missing_fraction': .5}))
+    with pytest.raises(ValueError, match='not constant'):
+        apply_operation(frame, 'Remove constant feature', 'id', '{}')
