@@ -16,7 +16,7 @@ document.addEventListener('change',e=>{
 const auditModels=renderModels;
 renderModels=function(){const t=document.createElement('template');t.innerHTML=auditModels();if(!state.dataset||minimalModel.task==='clustering')return t.innerHTML;const a=minimalChosenAlgorithm(),spec=state.parameter_specs[a]||{},chosen=auditUI.parameters[a]||{};
  const host=t.content.querySelector('#minimal-advanced .help-body');if(host)host.insertAdjacentHTML('beforeend',`<details class="help-details"><summary>Model settings & small parameter search</summary><div class="help-body"><div class="prep-settings-grid">${Object.entries(spec).map(([key,s])=>`<div class="form-field"><label for="model-param-${key}">${esc(s.label || key)}</label><input class="input" id="model-param-${key}" data-model-param="${key}" data-model-algorithm="${esc(a)}" type="number" min="${s.min}" max="${s.max}" step="${s.integer?'1':'any'}" value="${chosen[key]??s.default??''}" placeholder="${s.default===null?'Unlimited':'Default'}"></div>`).join('')||'<p>No editable settings for this method.</p>'}</div><label>Parameter search <select id="model-tune" ${state.searchable_algorithms.includes(a)?'':'disabled'}>${[['','Off'],['grid','Grid search'],['random','Randomized search']].map(([mode,label])=>`<option value="${mode}" ${auditUI.tune===mode?'selected':''}>${label}</option>`).join('')}</select></label><p class="hint">Search tests one parameter using three folds within the training split.</p></div></details>`);
- const compare=t.content.querySelector('[data-action=simple_compare]');if(compare){const methods=minimalAlgorithms(minimalModel.task);if(!auditUI.compare||auditUI.compare.some(x=>!methods.includes(x)))auditUI.compare=minimalModel.task==='regression'?['Ridge','Decision Tree Regressor','Random Forest Regressor']:['Logistic Regression','Decision Tree','Random Forest'];compare.textContent='Compare selected methods';compare.insertAdjacentHTML('beforebegin',`<div class="feature-choices">${methods.map(a=>`<label><input type="checkbox" data-compare-method="${esc(a)}" ${auditUI.compare.includes(a)?'checked':''}>${esc(a)}</label>`).join('')}</div><p class="hint">Choose 1–6 methods. Same saved preparation and split; each method uses its default parameters. Single-model settings/search apply only to Train.</p>`);}
+ const compare=t.content.querySelector('[data-action=simple_compare]');if(compare){const methods=minimalAlgorithms(minimalModel.task);if(!auditUI.compare||auditUI.compare.some(x=>!methods.includes(x)))auditUI.compare=minimalModel.task==='regression'?['Linear Regression','Decision Tree Regressor','Random Forest Regressor']:['Logistic Regression','Decision Tree','Random Forest'];compare.textContent='Compare selected methods';compare.insertAdjacentHTML('beforebegin',`<div class="feature-choices">${methods.map(a=>`<label><input type="checkbox" data-compare-method="${esc(a)}" ${auditUI.compare.includes(a)?'checked':''}>${esc(a)}</label>`).join('')}</div><p class="hint">Choose 1–6 methods. Same saved preparation and split; each method uses its default parameters. Single-model settings/search apply only to Train.</p>`);}
  return t.innerHTML;
 };
 const auditPredictions=renderPredictions;
@@ -67,7 +67,7 @@ function linkedScatterGraphic(result) {
      <title>${flagged.has(pos)?'Flagged · ':''}Row ${pos+1} · ${esc(plot.columns[0])} = ${x}, ${esc(plot.columns[1])} = ${y}</title></circle>`;
  }).join('');
  const axisLabel=(label,limit)=>`<title>${esc(label)}</title>${esc(label.length>limit?label.slice(0,limit-1)+'…':label)}`;
- return `<svg id="linked-scatter" viewBox="-48 0 748 406" role="img" aria-label="${esc(result.title)}. Drag a rectangle to select rows."
+ return `<svg id="linked-scatter" viewBox="-48 0 748 406" role="img" aria-label="${esc(result.title)}"
    data-xmin="${xmin}" data-xmax="${xmax}" data-ymin="${ymin}" data-ymax="${ymax}">
    <rect class="dv-scatter-paper" x="49" y="19" width="622" height="332" rx="6"/>
    <g class="dv-scatter-tick">${xTicks}${yTicks}
@@ -75,8 +75,7 @@ function linkedScatterGraphic(result) {
      <text x="670" y="395" text-anchor="end">${esc(plot.axes.x.offset)}</text></g>
    <path class="dv-scatter-axis" d="M50 20V350H670"/>${dots}
    <g class="dv-scatter-label"><text x="360" y="398" text-anchor="middle">${axisLabel(config.xlabel||plot.columns[0],70)}</text>
-   <text transform="translate(-31 185) rotate(-90)" text-anchor="middle">${axisLabel(config.ylabel||plot.columns[1],42)}</text></g>
-   <rect id="scatter-brush" fill="var(--purple)" fill-opacity=".14" stroke="var(--accent)" stroke-width="1.5" pointer-events="none"/></svg>`;
+   <text transform="translate(-31 185) rotate(-90)" text-anchor="middle">${axisLabel(config.ylabel||plot.columns[1],42)}</text></g></svg>`;
 }
 renderDatasetVisuals=function(){
  const t=document.createElement('template');
@@ -84,20 +83,10 @@ renderDatasetVisuals=function(){
  const r=state.dataset_visuals,plot=r?.interactive;
  if(!plot?.axes||!plot.points.length)return t.innerHTML;
  const host=t.content.querySelector('.dv-plot');
- host.innerHTML=linkedScatterGraphic(r)+`<p class="hint">Drag over points to select records. ${esc(plot.note)}</p>`;
- const panel=document.createElement('section');
- panel.className='panel';
- panel.innerHTML=`<div class="panel-body"><h2>Selected records · ${r.selection?.count||0}</h2>${r.selection?`<div class="table-scroll">${table(r.selection.preview,[],100)}</div><div class="actions">${button('Export selected CSV','download','dataset_visual_selection_export',false,!r.selection.count)}${button('Use selected records · reversible','filter','dataset_visual_selection_apply',false,!r.selection.count)}</div>`:'<p>Select a region on the scatterplot to inspect its rows.</p>'}</div>`;
- host.closest('.dv-stage').after(panel);
+ host.innerHTML=linkedScatterGraphic(r)+(plot.note?`<p class="hint">${esc(plot.note)}</p>`:'');
  return t.innerHTML;
 };
 window.studioPages.dataset_visuals=renderDatasetVisuals;
-let brushStart=null;
-function brushPoint(e,svg){const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return {x:Math.max(50,Math.min(670,p.x)),y:Math.max(20,Math.min(350,p.y))};}
-document.addEventListener('pointerdown',e=>{const svg=e.target.closest('#linked-scatter');if(!svg)return;e.preventDefault();brushStart=brushPoint(e,svg);svg.setPointerCapture(e.pointerId);});
-document.addEventListener('pointermove',e=>{const svg=e.target.closest('#linked-scatter');if(!svg||!brushStart)return;const p=brushPoint(e,svg),rect=svg.querySelector('#scatter-brush');for(const [k,v] of Object.entries({x:Math.min(p.x,brushStart.x),y:Math.min(p.y,brushStart.y),width:Math.abs(p.x-brushStart.x),height:Math.abs(p.y-brushStart.y)}))rect.setAttribute(k,v);});
-document.addEventListener('pointerup',e=>{const svg=e.target.closest('#linked-scatter');if(!svg||!brushStart)return;const p=brushPoint(e,svg),s=brushStart;brushStart=null;const d=svg.dataset,xx=v=>scatterAt(Number(d.xmin),Number(d.xmax),(v-50)/620),yy=v=>scatterAt(Number(d.ymin),Number(d.ymax),(350-v)/330);cmd('dataset_visual_select',{xmin:xx(Math.min(s.x,p.x)),xmax:xx(Math.max(s.x,p.x)),ymin:yy(Math.max(s.y,p.y)),ymax:yy(Math.min(s.y,p.y))});});
-document.addEventListener('pointercancel',()=>brushStart=null);
 const auditWorkflow=renderWorkflow;
 renderWorkflow=function(){const t=document.createElement('template');t.innerHTML=auditWorkflow();const library=t.content.querySelector('.node-library');if(library){library.insertAdjacentHTML('beforeend',`<div class="library-category">PREPARE & EVALUATE</div>${['Prepare training','Compare models'].map(kind=>`<div class="library-node" draggable="true" role="button" tabindex="0" data-kind="${kind}">${icon(kind==='Prepare training'?'filter':'layers')}${kind}</div>`).join('')}<p class="hint">Prepare training validates your saved plan. Statistics are fitted later inside each model’s training split. Compare models runs three starting methods on the same split.</p>`);}t.content.querySelectorAll('.workflow-node').forEach(node=>{const kind=state.workflow.nodes[node.dataset.node]?.type;if(['Prepare training','Compare models'].includes(kind)){const small=node.querySelector('small');if(small)small.textContent=kind==='Prepare training'?'Saved training-only plan':'Three shared-split methods';}});return t.innerHTML;};
 document.addEventListener('click',e=>{const n=e.target.closest('.library-node');if(n&&['Prepare training','Compare models'].includes(n.dataset.kind)){e.stopImmediatePropagation();easyAddNode(n.dataset.kind);}},true);

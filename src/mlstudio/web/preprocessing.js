@@ -84,7 +84,7 @@ function renderPrepToolbox(d) {
 }
 function prepTable(data,highlight=[],rowLabel='Active row',flaggedCells=null){if(!data)return '';return `<div class="table-scroll prep-evidence-table"><table><thead><tr><th>${esc(rowLabel)}</th>${data.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${data.data.map((row,i)=>{const position=data.positions?.[i]??i+1;return `<tr><td class="index" title="Retained index ${esc(data.index[i])}">${position}</td>${row.map((v,j)=>`<td class="${highlight.includes(data.columns[j])||flaggedCells?.[position]?.includes(data.columns[j])?'prep-highlight':''}">${v===null?'<span class="null">Missing</span>':esc(v)}</td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;}
 function prepBounds(bounds){return bounds?.length?`<div class="prep-fences">${bounds.map(b=>`<div><b>${esc(b.column)} · IQR rule</b><p>Flagged below <strong>${insightNumber(b.lower)}</strong> or above <strong>${insightNumber(b.upper)}</strong></p><small>Q1 ${insightNumber(b.q1)} · Q3 ${insightNumber(b.q3)} · ${num(b.finite_count)} finite values · ${num(b.outlier_count)} flagged</small></div>`).join('')}</div>`:'';}
-const prepFixedLabels={'Fill missing':'Filled missing values','Drop missing rows':'Removed rows with missing values','Cap outliers (IQR)':'Capped with IQR limits','Remove outlier rows (IQR)':'Removed IQR outliers','Remove duplicates':'Removed repeated rows','Trim whitespace':'Trimmed whitespace','Lowercase labels':'Standardized label case','Replace infinity with missing':'Replaced infinite values','Convert to numeric':'Converted to numeric'};
+const prepFixedLabels={'Fill missing':'Filled missing values','Drop missing rows':'Removed rows with missing values','Cap outliers (IQR)':'Capped with IQR limits','Remove outlier rows (IQR)':'Removed IQR outliers','Remove duplicates':'Removed repeated rows','Trim whitespace':'Trimmed whitespace','Lowercase labels':'Standardized label case','Replace infinity with missing':'Replaced infinite values','Convert to numeric':'Converted to numeric','Drop columns':'Removed empty or constant column','Transform measurement':'Normalized skewed distribution'};
 function prepColumnScope(columns) {
   return columns.length > 1 ? `${num(columns.length)} columns` : columns[0] || 'Dataset-wide';
 }
@@ -202,9 +202,23 @@ function renderIssueList(p) {
      <button type="button" class="button small" data-prep-findings-page="1" ${page===lastPage?'disabled':''}>Next</button>
    </div>
  </div>` : '';
+ const fixableTitles = new Set([
+   'Repeated rows', 'Missing values', 'Potential outliers', 'Infinite numeric values',
+   'Surrounding whitespace', 'Equivalent category labels', 'Empty or constant column',
+   'Skewed numeric distribution'
+ ]);
+ const targetGuardedTitles = new Set(['Potential outliers', 'Empty or constant column', 'Skewed numeric distribution']);
+ const fixableCount = state.issues.filter(issue =>
+   fixableTitles.has(issue.title)
+   && !(targetGuardedTitles.has(issue.title) && issue.columns?.length === 1 && issue.columns[0] === state.target)
+ ).length;
+ const fixAllButton = state.issues.length
+   ? `<button type="button" class="button small primary" data-prep-fix-all ${state.busy || !fixableCount ? 'disabled' : ''}
+       title="${fixableCount ? `Apply safe automatic fixes to ${fixableCount} open ${fixableCount === 1 ? 'finding' : 'findings'} together (undoable)` : 'Only advisory findings remain for manual review'}">${icon('spark')}Fix all</button>`
+   : '';
  return `<section class="panel prep-findings">
    <div class="panel-head"><div><h2>Review data issues</h2><p>${num(issueCounts.all)} open findings</p></div>
-     <button class="text-link" data-page="analyzer">Full quality report</button></div>
+     <div class="actions prep-issues-head-actions">${fixAllButton}<button class="text-link" data-page="analyzer">Full quality report</button></div></div>
    <div class="panel-body">
      <div class="prep-filters" aria-label="Filter data findings">${[['all','All'],['outliers','Outliers'],['missing','Missing values'],['confirmed','Confirmed']].map(([key,label])=>
        `<button class="tab prep-filter ${prepUI.filter===key?'active':''}" data-prep-filter="${key}"
@@ -481,7 +495,7 @@ doAction=function(action){
  if(action==='prep_train_cap'){prepUI.draft.outliers='cap_iqr';return cmd('training_preparation',prepUI.draft);}
  return preprocessingAction(action);
 };
-document.addEventListener('click',e=>{const filter=e.target.closest('[data-prep-filter]'),finding=e.target.closest('[data-prep-issue]'),applyNow=e.target.closest('[data-prep-apply-now]'),bulkApply=e.target.closest('[data-prep-bulk-apply]'),bulk=e.target.closest('[data-prep-bulk-preview]'),op=e.target.closest('[data-prep-operation]');if(finding||applyNow||bulkApply||bulk||op)prepUI.previewSection='issues';if(filter){prepUI.filter=filter.dataset.prepFilter;prepUI.findingsPage=0;render();}if(finding&&!finding.disabled){
+document.addEventListener('click',e=>{const fixAll=e.target.closest('[data-prep-fix-all]:not(:disabled)');if(fixAll&&!state.busy){prepUI.previewSection='issues';cmd('preprocess_bulk_preview',{kind:'all',method:prepUI.bulkMethod||'median',apply_now:true});return;}const filter=e.target.closest('[data-prep-filter]'),finding=e.target.closest('[data-prep-issue]'),applyNow=e.target.closest('[data-prep-apply-now]'),bulkApply=e.target.closest('[data-prep-bulk-apply]'),bulk=e.target.closest('[data-prep-bulk-preview]'),op=e.target.closest('[data-prep-operation]');if(finding||applyNow||bulkApply||bulk||op)prepUI.previewSection='issues';if(filter){prepUI.filter=filter.dataset.prepFilter;prepUI.findingsPage=0;render();}if(finding&&!finding.disabled){
   if(finding.getAttribute('aria-expanded')==='true')cmd('preprocess_close');
   else cmd('preprocess_inspect',{id:finding.dataset.prepIssue,all_outliers:finding.dataset.prepIssueScope==='all-outliers'});
 }if(bulkApply&&!bulkApply.disabled){const kind=bulkApply.dataset.prepBulkApply,operation=bulkApply.dataset.prepBulkOperation||'',method=document.querySelector('[data-prep-bulk-method]')?.value||'median',hasTargetMissing=kind==='missing'&&state.target&&state.issues.some(item=>item.title==='Missing values'&&item.columns.includes(state.target)),confirmKind=bulkApply.dataset.prepBulkConfirm,apply=()=>cmd('preprocess_bulk_preview',{kind,operation,method,apply_now:true});let warning='';if(hasTargetMissing)warning='Missing target labels will be removed rather than filled. ';if(confirmKind==='delete')warning='This removes rows from the active dataset (undo is available). ';if(confirmKind==='merge')warning='This may merge category labels (undo is available). ';if(warning){if(confirm(`${warning}Apply this fix to every currently flagged row/value?`))apply();}else apply();}if(bulk&&!bulk.disabled){const kind=bulk.dataset.prepBulkPreview,operation=bulk.dataset.prepBulkOperation||'',method=document.querySelector('[data-prep-bulk-method]')?.value||'median';cmd('preprocess_bulk_preview',{kind,operation,method});}if(applyNow&&!applyNow.disabled){const card=applyNow.closest('.prep-fill-option'),method=card?.querySelector('[data-prep-fill-method]')?.value||'auto',constant=card?.querySelector('[data-prep-fill-constant]')?.value,value=JSON.stringify(method==='constant'?{method,constant}:{method});const methodLabel=method==='constant'?`the constant value ${constant}`:method.replace('_',' ');if(confirm(`Apply ${methodLabel} filling to ${applyNow.dataset.prepColumn}? This creates an undoable dataset version.`))cmd('preprocess_apply_selected',{operation:applyNow.dataset.prepApplyNow,column:applyNow.dataset.prepColumn,value});}if(op&&!op.disabled){let value='';if(op.dataset.prepOperation==='Fill missing'){const card=op.closest('.prep-fill-option'),method=card?.querySelector('[data-prep-fill-method]')?.value||'auto',constant=card?.querySelector('[data-prep-fill-constant]')?.value;value=JSON.stringify(method==='constant'?{method,constant}:{method});}cmd('preprocess_preview',{operation:op.dataset.prepOperation,column:op.dataset.prepColumn,value});}});

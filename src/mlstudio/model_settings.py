@@ -9,6 +9,16 @@ _ITERATIVE_DEFAULTS = {
     'Neural Network Regressor': {'hidden_layer_sizes': 32, 'max_iter': 400},
 }
 
+# These options keep resource use bounded and model manifests JSON-compatible.
+_REGRESSION_DEFAULTS = {
+    'Huber Regression': {'max_iter': 500},
+    'Linear SVR': {'max_iter': 5000},
+    'RANSAC Regression': {'max_skips': 1_000_000, 'stop_n_inliers': 1_000_000, 'stop_score': 1_000_000.0},
+    'Theil-Sen Regression': {'max_subpopulation': 300},
+    'Kernel Ridge': {'kernel': 'rbf'},
+    'Gaussian Process Regressor': {'alpha': .0001, 'normalize_y': True},
+}
+
 # Defaults for the editable fields in the locked scikit-learn release.
 # Keep these available to the workspace before any estimator is imported.
 _FOREST = {'max_depth': None, 'n_estimators': 100, 'min_samples_split': 2, 'min_samples_leaf': 1}
@@ -33,6 +43,15 @@ _EDITABLE_DEFAULTS = {
     'Gradient Boosting Regressor': {**_BOOSTING, 'alpha': 0.9},
     'AdaBoost': {'n_estimators': 50},
     'AdaBoost Regressor': {'n_estimators': 50},
+    'Huber Regression': {'alpha': .0001, 'epsilon': 1.35},
+    'RANSAC Regression': {'max_trials': 100},
+    'Quantile Regression': {'alpha': 1.0, 'quantile': .5},
+    'Poisson Regression': {'alpha': 1.0},
+    'Gamma Regression': {'alpha': 1.0},
+    'Linear SVR': {'C': 1.0},
+    'Kernel Ridge': {'alpha': 1.0},
+    'Bagging Regressor': {'n_estimators': 10},
+    'Histogram Gradient Boosting Regressor': {'max_depth': None, 'learning_rate': .1},
     **{name: {'alpha': 0.0001} for name in _ITERATIVE_DEFAULTS},
 }
 
@@ -45,6 +64,14 @@ def parameter_specs(algorithm):
     spec = {}
     for key,low,high in [('n_neighbors',1,99),('max_depth',1,50),('n_estimators',10,200),('C',.001,1000),('alpha',.0001,100),('l1_ratio',0,1)]:
         if key in defaults:spec[key]={'default':defaults[key],'min':low,'max':high,'integer':key in {'n_neighbors','max_depth','n_estimators'}}
+    for key, label, low, high in [
+        ('epsilon', 'Outlier threshold (epsilon)', 1.01, 10),
+        ('quantile', 'Target quantile', .01, .99),
+        ('max_trials', 'Maximum trials', 1, 200),
+        ('learning_rate', 'Learning rate', .001, 1),
+    ]:
+        if key in defaults:
+            spec[key] = {'label': label, 'default': defaults[key], 'min': low, 'max': high, 'integer': key == 'max_trials'}
     if algorithm in _ITERATIVE_DEFAULTS:
         settings = _ITERATIVE_DEFAULTS[algorithm]
         spec['max_iter'] = {'label': 'Maximum iterations', 'default': settings['max_iter'], 'min': 1, 'max': 2000, 'integer': True}
@@ -65,7 +92,7 @@ def model_parameters(algorithm,values=None):
         if v is None and key=='max_depth':continue
         if isinstance(v,bool) or not isinstance(v,(int,float)) or not np.isfinite(v) or not s['min']<=v<=s['max'] or (s['integer'] and type(v) is not int):
             raise ValueError(f'{key} must be {"an integer" if s["integer"] else "a number"} from {s["min"]} to {s["max"]}.')
-    return {**_ITERATIVE_DEFAULTS.get(algorithm, {}), **values}
+    return {**_ITERATIVE_DEFAULTS.get(algorithm, {}), **_REGRESSION_DEFAULTS.get(algorithm, {}), **values}
 
 
 def search_grid(algorithm,min_rows):

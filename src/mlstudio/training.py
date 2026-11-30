@@ -46,16 +46,37 @@ _ESTIMATORS = {
     "Neural Network": ("neural_network", "MLPClassifier"),
     "Neural Network Regressor": ("neural_network", "MLPRegressor"),
     "Linear SVM": ("svm", "LinearSVC"),
+    "Polynomial Regression": ("linear_model", "LinearRegression"),
+    "Bayesian Ridge": ("linear_model", "BayesianRidge"),
+    "ARD Regression": ("linear_model", "ARDRegression"),
+    "Huber Regression": ("linear_model", "HuberRegressor"),
+    "RANSAC Regression": ("linear_model", "RANSACRegressor"),
+    "Theil-Sen Regression": ("linear_model", "TheilSenRegressor"),
+    "Quantile Regression": ("linear_model", "QuantileRegressor"),
+    "Poisson Regression": ("linear_model", "PoissonRegressor"),
+    "Gamma Regression": ("linear_model", "GammaRegressor"),
+    "Linear SVR": ("svm", "LinearSVR"),
+    "Kernel Ridge": ("kernel_ridge", "KernelRidge"),
+    "Gaussian Process Regressor": ("gaussian_process", "GaussianProcessRegressor"),
+    "Bagging Regressor": ("ensemble", "BaggingRegressor"),
+    "Histogram Gradient Boosting Regressor": ("ensemble", "HistGradientBoostingRegressor"),
 }
 REGRESSION = {name for name, (_, estimator) in _ESTIMATORS.items()
-              if estimator.endswith("Regressor") or estimator in {"LinearRegression", "Ridge", "SVR", "Lasso", "ElasticNet"}}
+              if estimator.endswith(("Regressor", "SVR")) or estimator in {
+                  "LinearRegression", "Ridge", "Lasso", "ElasticNet", "BayesianRidge", "ARDRegression", "KernelRidge"}}
+
+_REGRESSOR_ROW_LIMITS = {"Kernel Ridge": 2_000, "Gaussian Process Regressor": 1_200, "Quantile Regression": 5_000}
+_REGRESSOR_WIDTH_LIMITS = {"Theil-Sen Regression": 25, "ARD Regression": 200}
+_REGRESSOR_PREDICTION_LIMITS = {"Polynomial Regression", "Kernel Ridge", "Gaussian Process Regressor"}
 
 
 @cache
 def _estimator_modules():
-    from sklearn import dummy, ensemble, linear_model, naive_bayes, neighbors, neural_network, svm, tree
+    from sklearn import (dummy, ensemble, gaussian_process, kernel_ridge, linear_model,
+                         naive_bayes, neighbors, neural_network, svm, tree)
     return {module.__name__.rsplit('.', 1)[-1]: module
-            for module in (dummy, ensemble, linear_model, naive_bayes, neighbors, neural_network, svm, tree)}
+            for module in (dummy, ensemble, gaussian_process, kernel_ridge, linear_model,
+                           naive_bayes, neighbors, neural_network, svm, tree)}
 
 
 class AlgorithmCatalog(Mapping):
@@ -94,15 +115,18 @@ class FittedWorkflowModel:
 
 def build_pipeline(x,algorithm,preparation=None,seed=42,parameters=None):
     from .training_prep import (validate_preparation, numeric_pipeline, BoundedFeatureSelector,
-                               FoldTextVectorizer, MAX_CATEGORY_LEVELS, RANKING_METHODS)
+                               FoldTextVectorizer, MAX_CATEGORY_LEVELS, RANKING_METHODS,
+                               PROJECTION_METHODS, encoded_width_bound)
     from sklearn.compose import ColumnTransformer
     from sklearn.decomposition import PCA
     from sklearn.impute import SimpleImputer
     from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
     from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
+    from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, PolynomialFeatures
     from .model_settings import model_parameters
     p=validate_preparation(preparation);numeric=list(x.select_dtypes(include='number').columns)
+    if algorithm in _REGRESSOR_ROW_LIMITS and len(x) > _REGRESSOR_ROW_LIMITS[algorithm]:
+        raise ValueError(f'{algorithm} supports up to {_REGRESSOR_ROW_LIMITS[algorithm]:,} training rows. Use a smaller extract or another algorithm.')
     categorical=[c for c in x if c not in numeric]
     modes = p['categorical_encodings']
     if any(modes.get(column, 'one_hot') != 'one_hot' for column in numeric):
@@ -153,10 +177,24 @@ def build_pipeline(x,algorithm,preparation=None,seed=42,parameters=None):
     elif p['feature_selection']=='random_projection':
         from sklearn.random_projection import GaussianRandomProjection
         steps.append(('projection', GaussianRandomProjection(n_components=p['pca_components'],random_state=seed)))
+    if algorithm == 'Polynomial Regression' or algorithm in _REGRESSOR_WIDTH_LIMITS:
+        width = encoded_width_bound(x, p)
+        if p['feature_selection'] in RANKING_METHODS:
+            width = min(width, p['selection_k'])
+        elif p['feature_selection'] in PROJECTION_METHODS:
+            width = p['pca_components']
+        if algorithm == 'Polynomial Regression':
+            expanded_width = width * (width + 3) // 2
+            if expanded_width > 1_200 or len(x) * expanded_width > 5_000_000:
+                raise ValueError('Quadratic terms exceed the local feature budget. Select fewer input columns or use Linear Regression.')
+            steps.append(('polynomial', PolynomialFeatures(degree=2, include_bias=False)))
+        elif width > _REGRESSOR_WIDTH_LIMITS[algorithm]:
+            raise ValueError(f'{algorithm} supports up to {_REGRESSOR_WIDTH_LIMITS[algorithm]} prepared features. Select fewer input columns or use feature reduction.')
     return Pipeline([*steps,('model',model)])
 
 
 def _training_inputs(frame, target, algorithm, preparation, design, test_size=None):
+    from .holdout import model_outcome
     from .training_prep import validate_preparation
 
     preparation=validate_preparation(preparation,frame.columns,target)
@@ -168,26 +206,21 @@ def _training_inputs(frame, target, algorithm, preparation, design, test_size=No
         if test_size is None:
             raise ValueError('Fit model supports 2–20,000 input rows.')
         raise ValueError("Model Lab supports 8–20,000 rows. Import a suitable extract or filter rows in Preprocessing.")
-    if frame[target].isna().any():
-        raise ValueError("Target contains missing values. Review these rows before training.")
+    regression = algorithm in REGRESSION
+    y = model_outcome(frame[target], regression)
+    if algorithm == 'Poisson Regression' and ((y < 0).any() or not (y > 0).any()):
+        raise ValueError('Poisson Regression needs a nonnegative target with at least one positive value.')
+    if algorithm == 'Gamma Regression' and (y <= 0).any():
+        raise ValueError('Gamma Regression needs a strictly positive target.')
     column = design['column']
     if column:
         if column not in frame or column == target:
             raise ValueError('In Validation design, select a split column different from the outcome.')
         preparation['excluded'] = list(dict.fromkeys([*preparation['excluded'], column]))
-    x, y = frame.drop(columns=[target,*preparation['excluded']]), frame[target]
+    x = frame.drop(columns=[target,*preparation['excluded']])
     if len(x.columns)>TRAINING_LIMITS['max_inputs']:raise ValueError('Model Lab supports at most 200 retained input features. Exclude unused columns in Prepare data.')
     if not len(x.columns):
         raise ValueError("At least one feature is required.")
-    regression = algorithm in REGRESSION
-    if pd.api.types.is_numeric_dtype(y) and np.isinf(y.to_numpy(dtype=float,na_value=np.nan)).any():
-        raise ValueError('The outcome contains infinite values. Review and correct it before training.')
-    if regression:
-        try:y = pd.to_numeric(y, errors="raise")
-        except (ValueError,TypeError) as exc:raise ValueError('Regression needs a numeric outcome. Review nonnumeric labels or choose classification.') from exc
-        if not np.isfinite(y.to_numpy(dtype=float)).all():raise ValueError("The outcome contains infinite values. Review and correct it before training.")
-    elif y.nunique() < 2:
-        raise ValueError("Classification requires at least two classes.")
     numeric = list(x.select_dtypes(include="number").columns)
     categorical = [c for c in x if c not in numeric]
     modes = preparation['categorical_encodings']
@@ -206,18 +239,6 @@ def _training_inputs(frame, target, algorithm, preparation, design, test_size=No
     encoded_width=max(raw_width,encoded_width_bound(x,preparation))
     if len(x)*max(1,encoded_width)>5_000_000:
         raise ValueError("Too many encoded category values for the local memory budget. Exclude identifier/high-cardinality columns or use a smaller dataset.")
-    if not regression:
-        from sklearn.utils.multiclass import type_of_target
-        try:target_type=type_of_target(y)
-        except (ValueError,TypeError) as exc:raise ValueError('Outcome labels have mixed or unsupported types. Review them or convert the outcome to text in Prepare data.') from exc
-        if target_type not in {'binary','multiclass'}:
-            if target_type.startswith('continuous'):raise ValueError('This outcome contains continuous numbers. Choose Regression to predict a quantity.')
-            raise ValueError('Classification needs discrete category labels. Review this outcome or convert its labels to text in Prepare data.')
-        if test_size is not None and design['protocol'] == 'random':
-            counts=y.value_counts()
-            if counts.min()<2:raise ValueError("Each class needs at least two rows for a stratified split. Review rare classes or choose a suitable outcome.")
-            if len(counts)>int(np.ceil(len(frame)*test_size)) or len(counts)>len(frame)-int(np.ceil(len(frame)*test_size)):
-                raise ValueError("There are too many classes for this holdout split. Use more data or review the selected outcome.")
     # Conversion is stateless; learned statistics remain entirely inside the pipeline.
     x = x.copy()
     for c in categorical:
@@ -240,6 +261,15 @@ def fit_workflow_model(frame, target, algorithm, preparation=None, parameters=No
     return FittedWorkflowModel(pipeline, metadata)
 
 
+def _check_regression_prediction_budget(pipeline, row_count):
+    polynomial = pipeline.named_steps.get('polynomial')
+    model = pipeline.named_steps['model']
+    reference_rows = getattr(model, 'X_fit_', getattr(model, 'X_train_', ()))
+    width = polynomial.n_output_features_ if polynomial is not None else len(reference_rows)
+    if row_count * width > 5_000_000:
+        raise ValueError('This regressor exceeds the local prediction memory budget. Use a smaller batch or split.')
+
+
 def train(frame: pd.DataFrame, target: str, algorithm: str, seed: int = 42, test_size: float = .25, preparation=None,parameters=None,tune=False,exploratory_cleaning=False,validation=None) -> TrainingResult:
     checkpoint()
     if tune not in (True, False, "grid", "random"):
@@ -251,14 +281,16 @@ def train(frame: pd.DataFrame, target: str, algorithm: str, seed: int = 42, test
                                  mean_squared_error, precision_recall_fscore_support, r2_score, roc_auc_score)
     from sklearn.neural_network import MLPClassifier, MLPRegressor
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-    from .holdout import holdout_design, partition_holdout, tuning_splits
+    from .holdout import holdout_design, model_holdout_partition, tuning_splits
     from .training_prep import fitted_preparation_summary
 
     design = holdout_design(validation)
     x, y, preparation, regression = _training_inputs(frame, target, algorithm, preparation, design, test_size)
-    train_positions, test_positions, split_values = partition_holdout(frame, target, y, regression, design, test_size, seed)
+    train_positions, test_positions, split_values = model_holdout_partition(frame, target, y, regression, design, test_size, seed)
     x_train, x_test = x.iloc[train_positions], x.iloc[test_positions]
     y_train, y_test = y.iloc[train_positions], y.iloc[test_positions]
+    if algorithm == 'Poisson Regression' and not (y_train > 0).any():
+        raise ValueError('The training split needs at least one positive target value for Poisson Regression. Adjust the split or add positive examples.')
     pipeline=build_pipeline(x_train,algorithm,preparation,seed,parameters)
     tuning=None
     started = time.perf_counter()
@@ -294,6 +326,8 @@ def train(frame: pd.DataFrame, target: str, algorithm: str, seed: int = 42, test
     checkpoint()
     duration = time.perf_counter()-started
     model=pipeline.named_steps['model']
+    if algorithm in _REGRESSOR_PREDICTION_LIMITS:
+        _check_regression_prediction_budget(pipeline, len(x_test))
     pred = pipeline.predict(x_test)
     from .evaluation import class_coverage, holdout_details, scalar
     coverage = None
@@ -410,6 +444,8 @@ def prediction_inputs(result: TrainingResult, frame: pd.DataFrame):
         width = max(columns.stop for columns in output_slices.values())
         if len(frame) * width > 5_000_000:
             raise ValueError('Prepared prediction inputs exceed the local memory budget. Use a smaller batch.')
+    if result.metadata.get('algorithm') in _REGRESSOR_PREDICTION_LIMITS:
+        _check_regression_prediction_budget(result.pipeline, len(frame))
     numeric = transformer.transformers_[0][2]
     categorical = [column for column in expected if column not in numeric]
     for column in numeric:

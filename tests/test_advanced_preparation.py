@@ -159,7 +159,7 @@ def test_disabling_imputation_preserves_missing_values_and_training_explains_req
 @pytest.mark.parametrize('algorithm',list(ALGORITHMS))
 def test_every_registered_algorithm_can_train_and_predict(algorithm):
     f=frame()
-    if algorithm in REGRESSION:f['target']=np.arange(80)*.3+np.cos(np.arange(80))
+    if algorithm in REGRESSION:f['target']=2+np.arange(80)*.3+np.cos(np.arange(80))
     result=train(f,'target',algorithm)
     assert len(predict(result,f.drop(columns='target').head()))==5
     assert result.metadata['training_rows']==60 and result.metadata['test_rows']==20

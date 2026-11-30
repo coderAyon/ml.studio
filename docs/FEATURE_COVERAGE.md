@@ -6,7 +6,7 @@ For the latest native, installed-tool and notebook coverage, see the [Weka, Oran
 
 | Task | ML Studio | Installed desktop workbench on Windows |
 | --- | --- | --- |
-| Train and compare tabular models | 26 supervised methods including SGD and a feed-forward MLP for each task. Native comparisons share holdout rows. | Explorer offers Weka's installed classifiers, including J48. Experimenter supports experiments over multiple datasets. |
+| Train and compare tabular models | 41 supervised methods, including 28 regressors. Native comparisons share holdout rows. | Explorer offers Weka's installed classifiers, including J48. Experimenter supports experiments over multiple datasets. |
 | Prepare data and build a workflow | 61 registered node types, including 26 dedicated learner nodes, data filters, joins, preparation and evaluation. | KnowledgeFlow opens Weka's component library. Orange Canvas exposes its own widget registry and installed add-ons. |
 | Use specialist tools | Find a tool searches native destinations and the workbench entry. | GUI Chooser exposes Weka's additional applications and package manager. Workbench supplies the installed perspectives. |
 | Exchange data | Export a local snapshot with a chosen outcome or open the external tool empty. Bring a saved CSV or dense ARFF back through the normal importer. | Explorer and Workbench receive ARFF with the outcome last. Orange receives a typed TAB file with an explicit class role and a connected Data Table. |

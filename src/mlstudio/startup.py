@@ -69,6 +69,8 @@ def reveal_main_window(window):
         window.showMaximized()
     window.raise_()
     window.activateWindow()
+    if hasattr(window, "view"):
+        window.view.update()
 
 
 def finish_handoff(app, window, *, record=True):
@@ -99,8 +101,8 @@ def bootstrap(root):
     set_windows_app_user_model_id()
     if QApplication.instance() is None:QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app=QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName('ML Studio')
-    app.setApplicationDisplayName('ML Studio')
+    app.setApplicationName('Machine Learning Studio')
+    app.setApplicationDisplayName('Machine Learning Studio')
     app.setWindowIcon(app_icon())
     name='MLStudio-'+hashlib.sha256(str(Path(root).resolve()).lower().encode()).hexdigest()[:20]+os.environ.get('MLSTUDIO_TEST_INSTANCE','')
     socket=QLocalSocket();socket.connectToServer(name)
@@ -160,45 +162,46 @@ def ready(window):
     set_windows_window_identity(int(window.winId()))
     mark_startup(app, 'window_created')
     splash_message(app, 'stage:Preparing your workspace')
-    # Give the renderer its final size before Windows can display the window.
+    # Maximize under cover before WebEngine completes its first compositor frame,
+    # otherwise Qt WebEngine on Windows can lock its surface to a 100x30 box.
     timer = QTimer(window)
-    timer.setInterval(60)
+    timer.setInterval(40)
     app.mlstudio_ready_timer = timer
     pending = False
-    visible_at = None
+    stage = 'waiting_ready'
+    paint_started_at = None
 
-    def show_workspace():
-        nonlocal visible_at
-        splash = getattr(app, 'mlstudio_splash', None)
-        covered = splash is not None and splash.poll() is None
-        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, covered)
-        if covered and sys.platform == 'win32':
-            window.setWindowOpacity(0.0)
-        window.showMaximized()
-        visible_at = time.perf_counter()
-        app.mlstudio_prepared_under_cover = covered and window.isVisible()
-        app.mlstudio_hidden_for_first_frame = window.windowOpacity() == 0.0
-        mark_startup(app, 'maximized_for_render')
-        window.view.page().runJavaScript(
-            "requestAnimationFrame(() => requestAnimationFrame(() => {"
-            " document.body.dataset.startupPainted = 'true'; }))"
-        )
+    splash = getattr(app, 'mlstudio_splash', None)
+    covered = splash is not None and splash.poll() is None
+    window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, covered)
+    if covered and sys.platform == 'win32':
+        window.setWindowOpacity(0.0)
+    window.showMaximized()
+    if window.layout():
+        window.layout().activate()
+    app.mlstudio_prepared_under_cover = covered and window.isVisible()
+    app.mlstudio_hidden_for_first_frame = window.windowOpacity() == 0.0
+    mark_startup(app, 'maximized_for_render')
 
     def complete(*, painted, record=True):
+        nonlocal stage
+        if stage == 'done':
+            return
+        stage = 'done'
         timer.stop()
         deadline.stop()
         app.mlstudio_frame_prepared = painted
         if painted:
             mark_startup(app, 'first_maximized_frame')
         window.setWindowOpacity(1.0)
+        window.view.update()
+        window.view.page().runJavaScript("window.dispatchEvent(new Event('resize'));")
         mark_startup(app, 'workspace_revealed')
         splash_message(app, 'ready')
         QTimer.singleShot(1500, lambda: close_splash_if_running(app))
         finish_handoff(app, window, record=record)
 
     def reveal_on_timeout():
-        if visible_at is None:
-            show_workspace()
         complete(painted=False, record=False)
 
     deadline = QTimer(window)
@@ -209,25 +212,32 @@ def ready(window):
 
     def check():
         nonlocal pending
-        if visible_at is not None and time.perf_counter() - visible_at >= .75:
+        if stage == 'done':
+            return
+        if stage == 'waiting_paint' and paint_started_at is not None and time.perf_counter() - paint_started_at >= 2.5:
             complete(painted=False)
             return
         if pending:
             return
         pending = True
-        flag = 'ready' if visible_at is None else 'startupPainted'
+        flag = 'ready' if stage == 'waiting_ready' else 'startupPainted'
         window.view.page().runJavaScript(f"document.body?.dataset.{flag} === 'true'", loaded)
 
     def loaded(ok):
-        nonlocal pending
+        nonlocal pending, stage, paint_started_at
         pending = False
-        if not timer.isActive() or not ok:
+        if not timer.isActive() or not ok or stage == 'done':
             return
-        if visible_at is None:
-            app.mlstudio_page_ready_at = time.perf_counter()
+        if stage == 'waiting_ready':
+            stage = 'waiting_paint'
+            paint_started_at = time.perf_counter()
+            app.mlstudio_page_ready_at = paint_started_at
             mark_startup(app, 'web_channel_ready')
-            show_workspace()
-        else:
+            window.view.page().runJavaScript(
+                "requestAnimationFrame(() => requestAnimationFrame(() => {"
+                " document.body.dataset.startupPainted = 'true'; }))"
+            )
+        elif stage == 'waiting_paint':
             complete(painted=True)
 
     timer.timeout.connect(check)

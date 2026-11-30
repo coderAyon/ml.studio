@@ -27,7 +27,7 @@ def run(out=None):
     source=out/'synthetic-audit.csv';frame.to_csv(source,index=False)
     c.source=str(source);c.import_options={};c.dataset=DatasetVersions(frame);c.issues=analyze(frame);c.refresh_data();c.target.setCurrentText('target');c.algorithm.setCurrentText('Decision Tree');b.publish()
     wait_for(w,'window.appState?.dataset?.rows===80')
-    assert js("researchAlgorithms().length===10&&!researchAlgorithms().includes('Lasso')")
+    assert js("researchAlgorithms().length===state.algorithms.length-state.regression_algorithms.length&&!researchAlgorithms().includes('Lasso')")
     js("studioUI.navigate('preprocessing');document.getElementById('prep-scaling').value='minmax';document.getElementById('prep-scaling').dispatchEvent(new Event('change',{bubbles:true}));studioUI.navigate('models');true")
     wait_for(w,"view.page==='models'&&window.appState.preprocessing.preparation.scaling==='minmax'")
     assert c.preparation['scaling']=='minmax'
@@ -83,7 +83,7 @@ def run(out=None):
         assert js("document.querySelectorAll('[data-research-algorithm]').length===10")
         checks.append('Advanced classification lists exactly 10 valid methods')
         c.algorithm.setCurrentText('Ridge');b.publish()
-        assert js("researchAlgorithms().length===12&&researchAlgorithms().includes('Lasso')")
+        assert js("researchAlgorithms().length===state.regression_algorithms.length&&researchAlgorithms().includes('Lasso')")
         checks.append('Advanced regression lists all 12 valid methods')
         js("studioUI.navigate('workflow');document.querySelector('.library-node[data-kind=Dataset]').click();true")
         wait_for(w,'Object.keys(window.appState.workflow.nodes).length===1')

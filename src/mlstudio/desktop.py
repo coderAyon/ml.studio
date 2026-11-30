@@ -284,10 +284,35 @@ class StudioBridge(QObject):
             self.lab_result = self.lab_figure = self.lab_key = None
         if self.clustering_key != (controller.dataset.revision_id if controller.dataset else None):
             self.clustering_result = None
+        saved_models_all = [item for item in controller.store.saved_models() if item["available"]]
+        saved_by_experiment = {}
+        for item in saved_models_all:
+            exp_id = item.get("experiment_id")
+            if exp_id is not None and exp_id not in saved_by_experiment:
+                saved_by_experiment[exp_id] = item["id"]
         records = [
             {"id": item["id"], "created": item["created"], "algorithm": item["algorithm"],
+             "saved_model_id": saved_by_experiment.get(item["id"]),
              "result": _evaluation_for_web(json.loads(item["result"]))}
             for item in controller.store.history_with_ids()
+        ]
+        active_saved_id = getattr(controller, "active_saved_model_id", None) if controller.result is not None else None
+        saved_models_view = [
+            {
+                "id": item["id"],
+                "created": item["created"],
+                "name": item["name"],
+                "file_name": item["file_name"],
+                "algorithm": item["algorithm"],
+                "target": item["target"],
+                "task": item["task"],
+                "primary_metric": item["primary_metric"],
+                "primary_score": item["primary_score"],
+                "source_kind": item["source_kind"],
+                "experiment_id": item["experiment_id"],
+                "active": item["id"] == active_saved_id,
+            }
+            for item in saved_models_all[:50]
         ]
         dataset = self.dataset_state()
         key = (self._cache_key, target, task)
@@ -314,6 +339,7 @@ class StudioBridge(QObject):
             "workflow": {"nodes": controller.canvas.snapshot().nodes, "edges": controller.canvas.graph.edges},
             "storage": str(controller.directory), "chart": self.chart,
             "recent_files": controller.store.recent(),
+            "saved_models": saved_models_view,
             "recipe": {"preview": self.recipe_preview, "loaded": self.loaded_recipe, "catalog": OPERATIONS},
             "preview": self.preview, "events": self.events,
             "comparison": comparison,
@@ -342,7 +368,7 @@ class StudioBridge(QObject):
                          "project": ({**{key: value for key, value in self.code_project.items() if key != "cells"},
                                       "artifacts": project_artifacts(self.code_project)}
                                      if self.code_project else None)},
-            "preferences": {"theme": controller.settings.value("referenceTheme", "pastel"), "reduce_motion": controller.settings.value("referenceReduceMotion",False,type=bool), "autosave": controller.settings.value("referenceAutosave", False, type=bool), "research_rows":controller.settings.value("researchRowBudget",20000,type=int), "next_storage":controller.settings.value("storageRoot", "")},
+            "preferences": {"theme": controller.settings.value("referenceTheme", "pastel"), "reduce_motion": controller.settings.value("referenceReduceMotion",False,type=bool), "autosave": controller.settings.value("referenceAutosave", False, type=bool), "research_rows":controller.settings.value("researchRowBudget",20000,type=int), "next_storage":controller.settings.value("storageRoot", ""), "holdout_metrics": self._holdout_metrics_preference()},
         }
 
     @Slot()
@@ -360,6 +386,32 @@ class StudioBridge(QObject):
         self.model_lab_completion = {"revision": self.model_lab_completion["revision"] + 1,
                                      "run_ids": run_ids}
 
+    @Slot(str, str, bool, float, str, str, result=str)
+    def modelHoldoutPlan(self, revision, target, regression, test_size, protocol, column):
+        from .holdout import holdout_design, model_holdout_partition, model_outcome
+
+        try:
+            dataset = self.controller.dataset
+            design = self.research.holdout_design()
+            if dataset is None or dataset.revision_id != revision or design != {'protocol': protocol, 'column': column}:
+                raise ValueError('The dataset or validation design changed. Review the current split.')
+            if not TRAINING_LIMITS['min_rows'] <= dataset.row_count <= TRAINING_LIMITS['max_rows']:
+                raise ValueError('Model Lab supports 8–20,000 rows.')
+            if not .1 <= test_size <= .4:
+                raise ValueError('Choose a test share between 10% and 40%.')
+            frame = dataset.current_view
+            if target not in frame or not frame.columns.is_unique:
+                raise ValueError('Choose a target column and make sure column names are unique.')
+            labels = model_outcome(frame[target], regression)
+            train, test, _ = model_holdout_partition(frame, target, labels, regression, holdout_design(design), test_size)
+            return json.dumps({'train': len(train), 'test': len(test),
+                               'missing_test_classes': not regression and labels.iloc[test].nunique() < labels.nunique()})
+        except ValueError as exc:
+            return json.dumps({'error': str(exc)})
+        except Exception:
+            logging.exception('Could not preview the Model Lab holdout')
+            return json.dumps({'error': 'The split could not be checked. Review the target and validation design.'})
+
     @Slot(int, bool, result=str)
     def runHoldout(self, experiment_id, classification):
         try:
@@ -371,6 +423,47 @@ class StudioBridge(QObject):
         except Exception:
             logging.exception("Could not read saved holdout predictions")
             return json.dumps({"error": "Saved predictions could not be read."})
+
+    def _holdout_metrics_preference(self):
+        raw = self.controller.settings.value("holdoutMetrics", "")
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        clean = {}
+        for task_key in ("classification", "regression"):
+            val = parsed.get(task_key)
+            if isinstance(val, list) and all(isinstance(item, str) and item for item in val):
+                clean[task_key] = val
+            elif val is None:
+                clean[task_key] = None
+        return clean or None
+
+    def _resolve_experiment_result(self, experiment_id):
+        controller = self.controller
+        if experiment_id in (None, "", "session"):
+            if controller.result is None:
+                raise ValueError("Train or open a model first.")
+            rows = controller.result.holdout_predictions
+            if rows is not None and "RMSE" not in controller.result.metrics:
+                rows = [[position, *_class_labels_for_web(actual, predicted)]
+                        for position, actual, predicted in rows]
+            return controller.result, rows
+        if isinstance(experiment_id, bool) or not isinstance(experiment_id, int) or experiment_id <= 0:
+            raise ValueError("Select a valid evaluated run.")
+        entry = next((item for item in controller.store.history_with_ids() if item["id"] == experiment_id), None)
+        if entry is None:
+            raise ValueError("The selected evaluated run is no longer available.")
+        payload = json.loads(entry["result"])
+        rows = controller.store.holdout_predictions(experiment_id)
+        if rows is not None and "RMSE" not in (payload.get("metrics") or {}):
+            rows = [[position, *_class_labels_for_web(actual, predicted)]
+                    for position, actual, predicted in rows]
+        return payload, rows
 
     def result_brief(self):
         if self.controller.result is None:return None
@@ -805,7 +898,7 @@ class StudioBridge(QObject):
                 self._table_key=None
                 self.publish()
                 return
-            appearance_only=action=="preferences" and bool(data) and set(data)<={"theme","reduce_motion"}
+            appearance_only=action=="preferences" and bool(data) and set(data)<={"theme","reduce_motion","holdout_metrics"}
             if controller.busy and not appearance_only and action not in {"toolkits_discover", "business_mode"}:
                 raise ValueError("An operation is running. Wait for it to finish.")
             if action == "open_recent":
@@ -819,7 +912,56 @@ class StudioBridge(QObject):
                     raise ValueError("Enter a model name between 1 and 120 characters.")
                 if controller.result is None:
                     raise ValueError("Train or open a model first.")
-                controller.result.metadata["display_name"] = name.strip()
+                clean_name = name.strip()
+                controller.result.metadata["display_name"] = clean_name
+                saved_id = getattr(controller, "active_saved_model_id", None)
+                if saved_id:
+                    entry = controller.store.get_saved_model(saved_id)
+                    if entry:
+                        controller.store.update_saved_model_name(saved_id, clean_name)
+                        if entry["source_kind"] == "auto" and entry["available"]:
+                            from .model_io import save_model
+                            save_model(entry["path"], controller.result)
+                self.publish()
+                return
+            if action == "load_saved_model":
+                model_id = data.get("id")
+                if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id <= 0:
+                    raise ValueError("Choose a saved model to load.")
+                entry = controller.store.get_saved_model(model_id)
+                if not entry or not entry["available"]:
+                    raise ValueError("This saved model file could not be found.")
+                controller.load_model(
+                    path=entry["path"],
+                    remember_recent=(entry["source_kind"] == "file"),
+                    experiment_id=entry["experiment_id"],
+                )
+                self.publish()
+                return
+            if action == "export_saved_model":
+                model_id = data.get("id")
+                if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id <= 0:
+                    raise ValueError("Choose a saved model to export.")
+                entry = controller.store.get_saved_model(model_id)
+                if not entry or not entry["available"]:
+                    raise ValueError("This saved model file could not be found.")
+                from .model_io import load_model
+                loaded = controller.result if (
+                    controller.result is not None and model_id == getattr(controller, "active_saved_model_id", None)
+                ) else load_model(entry["path"])
+                if controller.save_model_bundle(loaded, experiment_id=entry["experiment_id"]):
+                    self.announce("Model bundle exported. You can reopen it anytime for predictions.")
+                self.publish()
+                return
+            if action == "delete_saved_model":
+                model_id = data.get("id")
+                if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id <= 0:
+                    raise ValueError("Choose a saved model to remove.")
+                if not controller.store.delete_saved_model(model_id):
+                    raise ValueError("That saved model entry was already removed.")
+                if getattr(controller, "active_saved_model_id", None) == model_id:
+                    controller.active_saved_model_id = None
+                self.announce("Saved model removed from your model library.")
                 self.publish()
                 return
             if action in {"recipe_save", "recipe_load", "workflow_definition_save", "workflow_definition_load"}:
@@ -921,7 +1063,7 @@ class StudioBridge(QObject):
                 test_size=data.get('test_size',.25)
                 if isinstance(test_size,bool) or not isinstance(test_size,(int,float)) or not .1<=test_size<=.4:
                     raise ValueError("Choose a test share between 10% and 40%.")
-                algorithm=data.get('algorithm') or ('Ridge' if task=='regression' else 'Logistic Regression')
+                algorithm=data.get('algorithm') or ('Linear Regression' if task=='regression' else 'Logistic Regression')
                 if algorithm not in ALGORITHMS or (algorithm in REGRESSION)!=(task=='regression'):
                     raise ValueError("Choose an algorithm that matches your task.")
                 controller.target.setCurrentText(target);controller.algorithm.setCurrentText(algorithm)
@@ -930,7 +1072,7 @@ class StudioBridge(QObject):
                     controller.train_with_split(test_size=test_size,parameters=data.get('parameters'),tune=data.get('tune',False),allow_exploratory_cleaning=allow_exploratory,validation=validation,preparation=prep,
                                                 on_complete=lambda experiment_id: self.model_lab_completed([experiment_id]))
                 else:
-                    algorithms=data.get('algorithms') or (['Ridge','Decision Tree Regressor','Random Forest Regressor'] if task=='regression' else ['Logistic Regression','Decision Tree','Random Forest'])
+                    algorithms=data.get('algorithms') or (['Linear Regression','Decision Tree Regressor','Random Forest Regressor'] if task=='regression' else ['Logistic Regression','Decision Tree','Random Forest'])
                     if not isinstance(algorithms,list) or not 1<=len(algorithms)<=6 or len(set(algorithms))!=len(algorithms) or any(a not in ALGORITHMS or (a in REGRESSION)!=(task=='regression') for a in algorithms):
                         raise ValueError('Choose 1–6 distinct methods for the same task.')
                     self.comparison_start=len(controller.store.history())
@@ -939,6 +1081,8 @@ class StudioBridge(QObject):
                         run_ids = [controller.store.add(
                             result.metadata['algorithm'], {'metrics': result.metrics, 'metadata': result.metadata},
                             result.holdout_predictions) for result in results]
+                        for result, run_id in zip(results, run_ids):
+                            controller._archive_trained_model(result, run_id)
                         controller.refresh_history()
                         self.model_lab_completed(run_ids)
                     self.research._background(lambda:compare(frame,target,algorithms,preparation=prep,test_size=test_size,exploratory_cleaning=exploratory_cleaning,validation=validation),
@@ -1049,7 +1193,9 @@ class StudioBridge(QObject):
                                 self.announce('No matching values remain; nothing was changed.')
                                 return
                             QTimer.singleShot(0,lambda:self.command('preprocess_apply','{}'))
-                self.research._background(bulk_preview,'Bulk cleaning preview is ready.',bulk_previewed)
+                preview_note=('Applying fixes to all eligible findings…'
+                              if kind=='all' and data.get('apply_now') else 'Bulk cleaning preview is ready.')
+                self.research._background(bulk_preview,preview_note,bulk_previewed)
             elif action == "preprocess_preview":
                 self.training_preview=None
                 from .preprocessing import preview_change
@@ -1127,7 +1273,24 @@ class StudioBridge(QObject):
                 def applied(result):
                     if not controller.dataset or controller.dataset.revision_id!=key:return
                     bulk_meta=(self.preprocess_preview or {}).get('bulk')
-                    if bulk_meta or selected_detail:
+                    def _mark_completed(issue_title, cols, fixed_by):
+                        for column in cols:
+                            still_flagged=any(issue.title==issue_title and (not column or column in issue.columns) for issue in result['issues'])
+                            if still_flagged:continue
+                            entry={'instance_key':str(id(controller.dataset)),'title':issue_title,
+                                   'columns':[column] if column else [],'fixed_by':fixed_by}
+                            existing=next((item for item in self.preprocess_completed
+                                           if item['instance_key']==entry['instance_key'] and item['title']==entry['title']
+                                           and item.get('columns',[])==entry['columns']),None)
+                            if existing:self.preprocess_completed.remove(existing)
+                            self.preprocess_completed.append(entry)
+                    if bulk_meta and bulk_meta.get('resolved_items'):
+                        for resolved in bulk_meta['resolved_items']:
+                            issue_title=resolved.get('title','')
+                            cols=[''] if issue_title=='Repeated rows' else (resolved.get('columns') or [''])
+                            fixed_by=resolved.get('fixed_by',', '.join(sorted(bulk_meta.get('applied_operations',[]))))
+                            _mark_completed(issue_title,cols,fixed_by)
+                    elif bulk_meta or selected_detail:
                         issue_title=bulk_meta.get('title','') if bulk_meta else selected_detail.get('title','')
                         supported={
                             'Missing values':{'Fill missing','Drop missing rows'},
@@ -1141,16 +1304,7 @@ class StudioBridge(QObject):
                         applied_operations=set(bulk_meta.get('applied_operations',[])) if bulk_meta else {payload.get('operation') for payload in operations}
                         if applied_operations & supported.get(issue_title,set()):
                             columns=([''] if issue_title=='Repeated rows' else (bulk_meta.get('columns') or [])) if bulk_meta else ([''] if issue_title=='Repeated rows' else (selected_detail.get('columns') or ['']))
-                            for column in columns:
-                                still_flagged=any(issue.title==issue_title and (not column or column in issue.columns) for issue in result['issues'])
-                                if still_flagged:continue
-                                entry={'instance_key':str(id(controller.dataset)),'title':issue_title,
-                                       'columns':[column] if column else [],'fixed_by':', '.join(sorted(applied_operations))}
-                                existing=next((item for item in self.preprocess_completed
-                                               if item['instance_key']==entry['instance_key'] and item['title']==entry['title']
-                                               and item.get('columns',[])==entry['columns']),None)
-                                if existing:self.preprocess_completed.remove(existing)
-                                self.preprocess_completed.append(entry)
+                            _mark_completed(issue_title,columns,', '.join(sorted(applied_operations)))
                     versions=result['versions']
                     for index,(operation,proposed) in enumerate(versions):
                         final=index==len(versions)-1
@@ -1167,13 +1321,40 @@ class StudioBridge(QObject):
                     self._distribution_cache=(revision,result['distribution'])
                     controller.refresh_data()
                     controller.dataset.cache_guidance(controller.target.currentText(),task,result['guidance'])
-                self.research._background(apply_and_profile,
-                    "Cleaning applied as a new version. Undo is available; the original CSV is preserved.",applied)
+                bulk_kind=((self.preprocess_preview or {}).get('bulk') or {}).get('kind')
+                apply_msg=('Fixed all eligible data-quality issues in a new dataset version. Undo is available; the original CSV is preserved.'
+                           if bulk_kind=='all' else
+                           'Cleaning applied as a new version. Undo is available; the original CSV is preserved.')
+                self.research._background(apply_and_profile,apply_msg,applied)
             elif action == 'result_brief_export':
                 from .result_brief import brief_html
-                content=brief_html(controller.result)
+                target_result, _ = self._resolve_experiment_result(data.get('experiment_id'))
+                content=brief_html(target_result)
                 path,_=QFileDialog.getSaveFileName(self.parent(),'Save result brief','result-brief.html','HTML (*.html)')
                 if path:controller.protect_output(path);Path(path).write_text(content,encoding='utf-8');self.announce('Result brief exported from the fitted run’s actual evidence.')
+            elif action == 'result_pdf_export':
+                from .result_brief import export_result_pdf
+                target_result, holdout_rows = self._resolve_experiment_result(data.get('experiment_id'))
+                selected_metrics = data.get('selected_metrics')
+                if selected_metrics is not None:
+                    if (not isinstance(selected_metrics, list) or len(selected_metrics) > 40
+                            or any(not isinstance(item, str) or not item for item in selected_metrics)):
+                        raise ValueError('Invalid selected holdout metrics.')
+                meta = target_result['metadata'] if isinstance(target_result, dict) else target_result.metadata
+                label = (meta.get('display_name') or '').strip() or meta.get('algorithm') or 'evaluation-result'
+                stem = ''.join(ch if ch.isalnum() or ch in '-_ ' else '_' for ch in label).strip() or 'evaluation-result'
+                path, _ = QFileDialog.getSaveFileName(
+                    self.parent(), 'Export evaluation result PDF', f'{stem}-results.pdf', 'PDF (*.pdf)'
+                )
+                if path:
+                    controller.protect_output(path)
+                    export_result_pdf(
+                        path,
+                        target_result,
+                        selected_metrics=selected_metrics,
+                        holdout_rows=holdout_rows,
+                    )
+                    self.announce('Evaluation result PDF exported.')
             elif action in {"training_preview","training_compare_preview"}:
                 from .flow_engine import FlowEngine,Packet
                 from .preparation_options import validate_preparation
@@ -1250,6 +1431,19 @@ class StudioBridge(QObject):
                     controller.settings.setValue("referenceReduceMotion",data["reduce_motion"])
                 if "autosave" in data:
                     controller.settings.setValue("referenceAutosave", bool(data["autosave"]))
+                if "holdout_metrics" in data:
+                    hm = data["holdout_metrics"]
+                    if hm is None:
+                        controller.settings.remove("holdoutMetrics")
+                    else:
+                        if (not isinstance(hm, dict) or not set(hm) <= {"classification", "regression"}
+                                or any(v is not None and (
+                                    not isinstance(v, list) or len(v) > 40
+                                    or any(not isinstance(item, str) or not item for item in v)
+                                    or len(v) != len(set(v))
+                                ) for v in hm.values())):
+                            raise ValueError("Invalid custom holdout metrics selection.")
+                        controller.settings.setValue("holdoutMetrics", json.dumps(hm))
             elif action == "storage_location":
                 location = QFileDialog.getExistingDirectory(self.parent(), "Local storage location (takes effect after restart)", str(controller.directory))
                 if location:
@@ -1306,7 +1500,7 @@ class StudioBridge(QObject):
                 self.preview["quality"] = {"before_missing":int(frame.isna().sum().sum()), "after_missing":int(proposed.isna().sum().sum()), "before_duplicates":int(frame.duplicated().sum()), "after_duplicates":int(proposed.duplicated().sum())}
             elif action == "task":
                 self.comparison_start = None
-                controller.algorithm.setCurrentText("Ridge" if data.get("task")=="regression" else "Logistic Regression")
+                controller.algorithm.setCurrentText("Linear Regression" if data.get("task")=="regression" else "Logistic Regression")
             elif action == "undo":
                 controller.change_version(False)
                 self.chart = ""
@@ -1596,7 +1790,7 @@ class StudioBridge(QObject):
 class ModernWindow(QMainWindow):
     def __init__(self, directory=None):
         super().__init__()
-        self.setWindowTitle("ML Studio")
+        self.setWindowTitle("Machine Learning Studio")
         self.setWindowIcon(app_icon())
         self.resize(1460, 940)
         self.setMinimumSize(800, 600)
@@ -1623,6 +1817,9 @@ class ModernWindow(QMainWindow):
         self.channel.registerObject("studio", self.bridge)
         self.web_page.setWebChannel(self.channel)
         self.setCentralWidget(self.view)
+        if self.layout():
+            self.layout().activate()
+        self.view.setGeometry(self.contentsRect())
         self.view.setUrl(QUrl.fromLocalFile(str(ASSETS / "index.html")))
 
     def update_native_theme(self,theme):

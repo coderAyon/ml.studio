@@ -1,9 +1,9 @@
 {
   "passed": true,
-  "frames_during_blocked_owner": 191,
+  "frames_during_blocked_owner": 196,
   "rendered_frames_differ": true,
   "reduced_motion": false,
-  "minimum_visible_seconds": 5.67,
+  "minimum_visible_seconds": 4.38,
   "ready_transition_closes_splash": true,
   "owner_exit_closes_splash": true
 }

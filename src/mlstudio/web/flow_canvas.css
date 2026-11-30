@@ -48,3 +48,9 @@ html:root .student-workspace #navigation .nav-item[data-page=dataset_visuals] .i
 .wf-port.output.wf-port-first:hover,.wf-port.output.wf-port-second:hover{color:var(--purple)}
 .wf-score-list{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px}
 .wf-score-list dd{margin:0;font-variant-numeric:tabular-nums;font-weight:650}
+.wf-node-remove{position:absolute;right:-5px;top:-7px;z-index:6;width:20px;height:20px;padding:0;border-radius:50%;border:1px solid color-mix(in srgb,var(--red,#9e3046) 45%,var(--border));background:var(--surface);color:var(--red,#9e3046);display:grid;place-items:center;font:700 13px/1 inherit;cursor:pointer;box-shadow:0 2px 8px #00000024;opacity:0;pointer-events:none;transform:scale(.85);transition:opacity .12s,transform .12s,background .12s,color .12s,border-color .12s}
+.wf-node:hover .wf-node-remove,.wf-node:focus-within .wf-node-remove{opacity:1;pointer-events:auto;transform:scale(1)}
+.wf-node:hover .wf-node-status,.wf-node:focus-within .wf-node-status{opacity:0}
+.wf-node-remove:hover:not(:disabled){background:var(--red-bg,#fce7ec);border-color:var(--red,#9e3046);color:var(--red,#9e3046)}
+.wf-node-remove:disabled{opacity:.45;cursor:not-allowed}
+@media(prefers-reduced-motion:reduce){.wf-node-remove{transition:none}}html[data-motion=reduced] .wf-node-remove{transition:none}

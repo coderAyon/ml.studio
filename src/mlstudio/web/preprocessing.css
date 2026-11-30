@@ -111,3 +111,4 @@
 .prep-encoding-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:10px;max-height:19rem;overflow:auto}
 .prep-encoding-columns>label{min-width:0;overflow-wrap:anywhere}
 .prep-encoding-columns select{display:block;width:100%;margin-top:4px}
+.prep-issues-head-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}

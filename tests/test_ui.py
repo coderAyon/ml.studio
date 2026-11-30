@@ -13,6 +13,7 @@ def test_shell_navigation_and_storage(tmp_path):
     app = QApplication.instance() or QApplication([])
     app.setStyleSheet(THEME)
     window = MainWindow(tmp_path)
+    assert window.windowTitle() == "Machine Learning Studio"
     assert window.pages.count() == 11
     for index in range(11):
         window.navigation.setCurrentRow(index)

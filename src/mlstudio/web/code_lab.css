@@ -1,7 +1,26 @@
 .code-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 12px}.code-toolbar .actions{gap:7px}.code-toolbar .button{min-height:34px}.code-toolbar .text-link{font-size:12px}.code-kernel{display:inline-flex;align-items:center;gap:7px;padding:6px 9px;color:var(--muted);font-size:11px}.code-kernel i{width:7px;height:7px;border-radius:50%;background:var(--quiet)}.code-kernel.active i{background:var(--green);box-shadow:0 0 0 3px var(--green-bg)}
 .code-notebook{display:grid;gap:12px;padding-bottom:24px}.code-cell{min-width:0;overflow:hidden;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}.code-cell:focus-within{border-color:var(--focus)}.code-cell-head{display:flex;align-items:center;gap:7px;min-height:43px;padding:5px 9px 5px 12px;border-bottom:1px solid var(--line);background:var(--surface-soft)}.code-cell-count{min-width:36px;color:var(--purple);font:600 11px ui-monospace,Consolas,monospace}.code-cell-kind{color:var(--muted);font-size:11px}.code-cell-spacer{flex:1}.code-cell-head .button.small{padding:6px 10px;min-height:29px}.code-cell-head .icon-button{width:27px;height:27px;min-width:27px;border-radius:7px;font-size:15px}.code-cell-head .icon-button:disabled{opacity:.4}
 .code-shortcut{color:var(--quiet);font-size:10px}.code-stale-note{display:none;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--purple-light);color:var(--accent);font-size:11px}.code-cell.stale .code-stale-note{display:block}
-.code-editor{display:block;box-sizing:border-box;width:100%;min-height:150px;max-height:650px;resize:vertical;padding:13px 15px;border:0;border-radius:0;background:var(--surface);color:var(--ink);font:12px/1.65 'Cascadia Code','Consolas','Courier New',monospace;tab-size:4;white-space:pre;overflow:auto;outline:0}.code-editor:disabled{opacity:.78}.code-editor::placeholder{color:var(--quiet)}.code-cell.markdown .code-editor{min-height:96px;font:13px/1.65 'Segoe UI',sans-serif;white-space:pre-wrap}
+.code-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 150px;
+  field-sizing: content;
+  resize: none;
+  padding: 13px 15px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 12px/1.65 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  outline: 0;
+}
+.code-editor:disabled{opacity:.78}.code-editor::placeholder{color:var(--quiet)}.code-cell.markdown .code-editor{min-height:96px;font:13px/1.65 'Segoe UI',sans-serif}
 .code-output{border-top:1px solid var(--line);background:var(--surface)}.code-stream,.code-result,.code-error pre{box-sizing:border-box;max-height:330px;margin:0;padding:11px 15px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);font:11px/1.6 'Cascadia Code','Consolas',monospace}.code-stream.stderr{color:#a14939;background:color-mix(in srgb,#e96c53 7%,var(--surface))}.code-result{background:var(--surface-soft)}.code-error{border-top:1px solid #edb0a6;background:color-mix(in srgb,#ee6d56 9%,var(--surface));color:#a73c32}.code-error summary{padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer}.code-error pre{border-top:1px solid color-mix(in srgb,#ee6d56 18%,var(--border));color:var(--ink)}.code-output-caption{padding:7px 12px;color:var(--quiet);font-size:10px}.code-table-wrap .table-scroll{max-height:360px}.code-table-wrap table{min-width:100%;font-size:11px}.code-table-wrap th,.code-table-wrap td{padding:6px 9px;max-width:340px;white-space:pre-wrap;overflow-wrap:anywhere}.code-figure{margin:0;padding:12px 15px}.code-figure img{display:block;max-width:min(100%,900px);max-height:560px;object-fit:contain;border:1px solid var(--border);border-radius:7px;background:white}.code-figure figcaption{padding-top:5px;color:var(--quiet);font-size:10px}
   @media(max-width:900px){.code-toolbar{align-items:flex-start}.code-toolbar>.actions{flex-wrap:wrap}.code-toolbar>.actions:last-child{width:100%;justify-content:flex-start}.code-editor{min-height:130px}}
 .code-suggestion{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 14px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--purple-light) 55%,var(--surface));color:var(--ink)}.code-suggestion>div{min-width:0}.code-suggestion b{font-size:11px;color:var(--accent)}.code-suggestion p{margin:3px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.code-suggestion details{grid-column:1/-1;min-width:0}.code-suggestion details summary{color:var(--accent);font-size:11px;cursor:pointer}.code-suggestion details pre{max-height:220px;margin-top:7px;padding:10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--ink);font:11px/1.55 'Cascadia Code','Consolas',monospace;white-space:pre;overflow:auto}.code-suggestion .button{grid-column:2;grid-row:1;white-space:nowrap}

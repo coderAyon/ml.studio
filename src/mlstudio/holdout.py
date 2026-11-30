@@ -49,6 +49,49 @@ def holdout_design(validation=None):
     return dict(design)
 
 
+def model_outcome(labels, regression):
+    if labels.isna().any():
+        raise ValueError('Target contains missing values. Review these rows before training.')
+    if pd.api.types.is_numeric_dtype(labels) and np.isinf(labels.to_numpy(dtype=float, na_value=np.nan)).any():
+        raise ValueError('The outcome contains infinite values. Review and correct it before training.')
+    if regression:
+        try:
+            labels = pd.to_numeric(labels, errors='raise')
+        except (ValueError, TypeError) as exc:
+            raise ValueError('Regression needs a numeric outcome. Review nonnumeric labels or choose classification.') from exc
+        if not np.isfinite(labels.to_numpy(dtype=float)).all():
+            raise ValueError('The outcome contains infinite values. Review and correct it before training.')
+        return labels
+
+    from sklearn.utils.multiclass import type_of_target
+
+    if isinstance(labels.dtype, pd.CategoricalDtype):
+        labels = labels.cat.remove_unused_categories()
+    if labels.nunique() < 2:
+        raise ValueError('Classification requires at least two classes.')
+    try:
+        target_type = type_of_target(labels)
+    except (ValueError, TypeError) as exc:
+        raise ValueError('Outcome labels have mixed or unsupported types. Review them or convert the outcome to text in Prepare data.') from exc
+    if target_type.startswith('continuous'):
+        raise ValueError('This outcome contains continuous numbers. Choose Regression to predict a quantity.')
+    if target_type not in {'binary', 'multiclass'}:
+        raise ValueError('Classification needs discrete category labels. Review this outcome or convert its labels to text in Prepare data.')
+    return labels
+
+
+def model_holdout_partition(frame, target, labels, regression, design, test_size, seed=42):
+    """Use the same model validation for the preview and the completed training run."""
+    if not regression and design['protocol'] == 'random':
+        counts = labels.value_counts()
+        if counts.min() < 2:
+            raise ValueError('Each class needs at least two rows for a stratified split. Review rare classes or choose a suitable outcome.')
+        test_rows = int(np.ceil(len(frame) * test_size))
+        if len(counts) > min(test_rows, len(frame) - test_rows):
+            raise ValueError('There are too many classes for this holdout split. Adjust the test share, use more rows or review the selected outcome.')
+    return partition_holdout(frame, target, labels, regression, design, test_size, seed)
+
+
 def partition_holdout(frame, target, labels, regression, design, test_size, seed):
     from sklearn.model_selection import GroupShuffleSplit, train_test_split
 

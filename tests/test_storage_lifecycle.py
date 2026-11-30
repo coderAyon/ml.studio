@@ -57,3 +57,36 @@ def test_holdout_predictions_survive_reopening_and_follow_run_deletion(tmp_path)
     assert len(reopened.history()) == 2
     assert reopened.delete_experiment(new_run)
     assert reopened.holdout_predictions(new_run) is None
+
+
+def test_saved_models_register_rename_and_cleanup(tmp_path):
+    store = Store(tmp_path)
+    exp_id = store.add('KNN', {'metrics': {'Accuracy': 0.9}, 'metadata': {'target': 'label'}})
+    managed_dir = tmp_path / 'saved_models'
+    managed_dir.mkdir()
+    auto_file = managed_dir / f'run-{exp_id}.mlmodel'
+    auto_file.write_bytes(b'auto-bundle')
+    external_file = tmp_path / 'exported.mlmodel'
+    external_file.write_bytes(b'external-bundle')
+
+    auto_id = store.register_saved_model(
+        name='KNN', algorithm='KNN', target='label', task='classification',
+        primary_metric='Accuracy', primary_score=0.9, path=auto_file,
+        source_kind='auto', experiment_id=exp_id,
+    )
+    ext_id = store.register_saved_model(
+        name='External KNN', algorithm='KNN', target='label', task='classification',
+        primary_metric='Accuracy', primary_score=0.9, path=external_file,
+        source_kind='file', experiment_id=exp_id,
+    )
+
+    store.update_saved_model_name(auto_id, 'Iris Classifier')
+    entries = store.saved_models()
+    assert [e['id'] for e in entries] == [ext_id, auto_id]
+    assert entries[1]['name'] == 'Iris Classifier'
+    assert all(e['available'] for e in entries)
+
+    assert store.delete_saved_model(auto_id) is True
+    assert not auto_file.exists()
+    assert store.delete_saved_model(ext_id) is True
+    assert external_file.exists()

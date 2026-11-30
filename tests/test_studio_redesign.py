@@ -161,3 +161,81 @@ def test_workflow_diagnostics_use_recorded_test_rows():
     assert matrix["status"] == roc["status"] == "ready"
     assert sum(sum(row[1:]) for row in matrix["table"]["data"]) == 25
     assert roc["table"]["data"][0] == [0.,0.]
+
+
+def test_result_report_html_and_pdf_export_include_selected_tables(tmp_path):
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtWidgets import QApplication
+    from sklearn.datasets import load_iris
+
+    from mlstudio.result_brief import export_result_pdf, result_report_html
+    from mlstudio.training import train
+
+    QApplication.instance() or QApplication([])
+    frame = load_iris(as_frame=True).frame.rename(columns={"target": "species<tag>"})
+    result = train(frame, "species<tag>", "KNN")
+
+    report = result_report_html(result, selected_metrics=["Accuracy", "Macro F1"])
+    assert "species&lt;tag&gt;" in report
+    assert "<table" in report and "Holdout Metrics" in report
+    assert "Showing 2 selected of" in report
+    assert "Macro F1" in report and "Precision (weighted)" not in report
+
+    pdf_path = tmp_path / "evaluation-tables.pdf"
+    export_result_pdf(pdf_path, result, selected_metrics=["Accuracy", "Macro F1"])
+    assert pdf_path.is_file() and pdf_path.stat().st_size > 1000
+    doc = QPdfDocument()
+    doc.load(str(pdf_path))
+    assert doc.pageCount() >= 1
+    doc.close()
+
+
+def test_preview_fix_all_clears_fixable_findings_and_protects_target():
+    import numpy as np
+    import pandas as pd
+    import pytest
+
+    from mlstudio.analyzer import analyze
+    from mlstudio.data import Transformation
+    from mlstudio.preprocessing import preview_fix_all
+
+    rng = np.random.default_rng(11)
+    n = 150
+    frame = pd.DataFrame({
+        "measure": rng.normal(10.0, 2.0, n),
+        "skewed": np.exp(rng.normal(0.0, 1.35, n)),
+        "label": [" Alpha ", "alpha", "Beta", " beta"] * 37 + ["Alpha", "Beta"],
+        "const_col": ["same"] * n,
+        "empty_col": [None] * n,
+        "target": [0] * 135 + [1] * 15,
+    })
+    frame.loc[0, "measure"] = np.nan
+    frame.loc[2, "measure"] = np.inf
+    frame.loc[5, "measure"] = 120.0
+    frame.loc[5, "skewed"] = 1.5
+    dirty = pd.concat([frame, frame.iloc[[10, 11, 12]]], ignore_index=True)
+
+    before_titles = {issue.title for issue in analyze(dirty)}
+    assert {
+        "Repeated rows", "Missing values", "Infinite numeric values",
+        "Potential outliers", "Skewed numeric distribution", "Empty or constant column",
+        "Surrounding whitespace", "Equivalent category labels",
+    } <= before_titles
+
+    preview = preview_fix_all(dirty, target="target")
+    cleaned = Transformation(**preview["operations"][0]).preview(dirty)
+    assert len(cleaned) == 150
+    assert "const_col" not in cleaned and "empty_col" not in cleaned
+    assert int((cleaned["target"] == 1).sum()) == 15
+    assert int(cleaned.isna().sum().sum()) == 0
+    assert not cleaned.duplicated().any()
+
+    after_titles = {issue.title for issue in analyze(cleaned) if issue.columns != ["target"]}
+    assert not (after_titles & {
+        "Repeated rows", "Missing values", "Infinite numeric values",
+        "Potential outliers", "Empty or constant column",
+        "Surrounding whitespace", "Equivalent category labels", "Skewed numeric distribution",
+    })
+
+    with pytest.raises(ValueError, match="No automatically fixable"):
+        preview_fix_all(cleaned, target="target")

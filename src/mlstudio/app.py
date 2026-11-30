@@ -162,6 +162,8 @@ class MainWindow(QMainWindow):
         self.import_options = {}
         self.issues = []
         self.result = None
+        self.active_experiment_id = None
+        self.active_saved_model_id = None
         self.preparation = None
         self.validation_options = None
         self.business_config = {}
@@ -169,7 +171,7 @@ class MainWindow(QMainWindow):
         self.busy = False
         self.active_worker = None
         self.cancelling = False
-        self.setWindowTitle("ML Studio")
+        self.setWindowTitle("Machine Learning Studio")
         self.setWindowIcon(app_icon())
         self.resize(1360, 860)
         shell = QWidget()
@@ -558,6 +560,8 @@ class MainWindow(QMainWindow):
         exploratory_cleaning=assert_evaluation_ready(self.dataset,allow_exploratory=allow_exploratory_cleaning)
         target, algorithm = self.target.currentText(), self.algorithm.currentText()
         self.result = None
+        self.active_experiment_id = None
+        self.active_saved_model_id = None
         self.metrics.clear()
         self.model_info.clear()
         preparation=copy.deepcopy(self.preparation if preparation is None else preparation)
@@ -567,10 +571,44 @@ class MainWindow(QMainWindow):
                 on_complete(experiment_id)
         self.background(lambda: train(frame, target, algorithm,test_size=test_size,preparation=preparation,parameters=parameters,tune=tune,exploratory_cleaning=exploratory_cleaning,validation=validation), complete, "Training and testing model locally…")
 
+    def _record_saved_model(self, result, path, *, source_kind="file", experiment_id=None):
+        meta = result.metadata
+        metrics = result.metrics or {}
+        regression = "RMSE" in metrics
+        metric_name = "RMSE" if regression else "Accuracy"
+        score = metrics.get(metric_name)
+        score = float(score) if isinstance(score, (int, float)) else None
+        name = (meta.get("display_name") or "").strip() or meta.get("algorithm", "Trained model")
+        return self.store.register_saved_model(
+            name=name,
+            algorithm=meta.get("algorithm", ""),
+            target=meta.get("target", ""),
+            task="regression" if regression else "classification",
+            primary_metric=metric_name,
+            primary_score=score,
+            path=path,
+            source_kind=source_kind,
+            experiment_id=experiment_id,
+        )
+
+    def _archive_trained_model(self, result, experiment_id):
+        from .model_io import save_model
+        try:
+            folder = self.directory / "saved_models"
+            folder.mkdir(parents=True, exist_ok=True)
+            bundle = folder / f"run-{experiment_id}.mlmodel"
+            save_model(bundle, result)
+            return self._record_saved_model(result, bundle, source_kind="auto", experiment_id=experiment_id)
+        except Exception:
+            logging.exception("Could not archive trained model locally")
+            return None
+
     def training_done(self, result):
         self.result = result
         payload = {"metrics": result.metrics, "metadata": result.metadata}
         experiment_id = self.store.add(result.metadata["algorithm"], payload, result.holdout_predictions)
+        self.active_experiment_id = experiment_id
+        self.active_saved_model_id = self._archive_trained_model(result, experiment_id)
         text = json.dumps(payload, indent=2)
         self.metrics.setPlainText(text)
         self.model_info.setPlainText(text)
@@ -588,7 +626,8 @@ class MainWindow(QMainWindow):
         self.model_info.clear()
         def complete(results):
             for result in results:
-                self.store.add(result.metadata["algorithm"], {"metrics": result.metrics, "metadata": result.metadata}, result.holdout_predictions)
+                exp_id = self.store.add(result.metadata["algorithm"], {"metrics": result.metrics, "metadata": result.metadata}, result.holdout_predictions)
+                self._archive_trained_model(result, exp_id)
             self.metrics.setPlainText(json.dumps([{ "algorithm": r.metadata["algorithm"], "metrics": r.metrics, "training_seconds": r.metadata["seconds"]} for r in results], indent=2) + "\n\nIdentical holdout splits. This is exploratory comparison; use independent final data after selection. No winner is automatically selected.")
             self.refresh_history()
         preparation=copy.deepcopy(self.preparation)
@@ -627,7 +666,9 @@ class MainWindow(QMainWindow):
                     self.training_done(value)
                 elif isinstance(value,list):
                     for result in value:
-                        if isinstance(result,TrainingResult):self.store.add(result.metadata['algorithm'],{'metrics':result.metrics,'metadata':result.metadata},result.holdout_predictions)
+                        if isinstance(result,TrainingResult):
+                            exp_id = self.store.add(result.metadata['algorithm'],{'metrics':result.metrics,'metadata':result.metadata},result.holdout_predictions)
+                            self._archive_trained_model(result, exp_id)
                     self.refresh_history()
             self.statusBar().showMessage(f"Workflow completed: {len(results)} nodes")
         preparation=copy.deepcopy(self.preparation)
@@ -762,29 +803,44 @@ class MainWindow(QMainWindow):
         if Path(path).resolve() in [Path(p).resolve() for p in protected if p]:
             raise ValueError("Choose a separate output file to preserve your dataset, saved project and history.")
 
-    def save_model(self):
+    def save_model_bundle(self, result, experiment_id=None):
         from .model_io import save_model
-        if self.result is None:raise ValueError('Train or load a model first.')
-        label = self.result.metadata.get("display_name", "trained-model")
+        if result is None:
+            raise ValueError('Train or load a model first.')
+        label = result.metadata.get("display_name") or result.metadata.get("algorithm") or "trained-model"
         filename = "".join(char if char.isalnum() or char in "-_ " else "_" for char in label).strip() or "trained-model"
-        path,_=QFileDialog.getSaveFileName(self,'Save trained model',filename+'.mlmodel','ML Studio model (*.mlmodel)')
-        if not path:return
+        path, _ = QFileDialog.getSaveFileName(self, 'Save trained model', filename + '.mlmodel', 'ML Studio model (*.mlmodel)')
+        if not path:
+            return None
         self.protect_output(path)
-        save_model(path,self.result)
+        save_model(path, result)
         self.store.remember("model", path)
+        self._record_saved_model(result, path, source_kind="file", experiment_id=experiment_id)
         self.statusBar().showMessage('Trained pipeline saved. It can predict after reopening.')
+        return path
 
-    def load_model(self, path=None):
+    def save_model(self):
+        return self.save_model_bundle(self.result, experiment_id=getattr(self, "active_experiment_id", None))
+
+    def load_model(self, path=None, *, remember_recent=True, experiment_id=None, on_loaded=None):
         from .model_io import load_model
         if path is None:
-            path,_=QFileDialog.getOpenFileName(self,'Open trained model','','ML Studio model (*.mlmodel)')
-        if not path:return
+            path, _ = QFileDialog.getOpenFileName(self, 'Open trained model', '', 'ML Studio model (*.mlmodel)')
+        if not path:
+            return
         def complete(result):
-            self.result=result
-            self.store.remember("model", path)
-            self.model_info.setPlainText(json.dumps(result.metadata,indent=2))
+            self.result = result
+            self.active_experiment_id = experiment_id
+            if remember_recent:
+                self.store.remember("model", path)
+            self.active_saved_model_id = self._record_saved_model(
+                result, path, source_kind="auto" if not remember_recent else "file", experiment_id=experiment_id
+            )
+            self.model_info.setPlainText(json.dumps(result.metadata, indent=2))
             self.statusBar().showMessage('Trained model loaded. Ready to predict a compatible CSV.')
-        self.background(lambda:load_model(path),complete,'Loading saved prediction pipeline…')
+            if on_loaded is not None:
+                on_loaded(result)
+        self.background(lambda: load_model(path), complete, 'Loading saved prediction pipeline…')
 
     def predict_csv(self,options=None):
         if self.result is None:

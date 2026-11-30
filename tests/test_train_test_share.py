@@ -14,6 +14,15 @@ def test_train_and_comparison_respect_same_selected_test_share():
         with pytest.raises(ValueError,match='test share'):train(frame,'target','Decision Tree',test_size=size)
 
 
+@pytest.mark.parametrize('tune', [False, 'random'])
+def test_stratified_holdout_uses_observed_categories(tune):
+    labels = pd.Categorical(['A', 'B'] * 8, categories=['A', 'B', 'unused'])
+    frame = pd.DataFrame({'x': range(16), 'target': labels})
+    result = train(frame, 'target', 'Decision Tree', test_size=.25, tune=tune)
+    assert result.metadata['test_rows'] == 4
+    assert result.metrics['Class labels'] == ['A', 'B']
+
+
 @pytest.mark.parametrize('protocol,column', [('group', 'entity'), ('time', 'timestamp')])
 def test_saved_holdout_design_separates_groups_or_timestamps_and_roundtrips(tmp_path, protocol, column):
     from mlstudio.model_io import load_model, save_model
@@ -47,3 +56,29 @@ def test_exploratory_metadata_records_pre_split_cleaning():
     frame = pd.DataFrame({'x': range(40), 'target': [0, 1] * 20})
     result = train(frame, 'target', 'Decision Tree', exploratory_cleaning=True)
     assert result.metadata['exploratory_cleaning'] is True
+
+
+def test_polynomial_regression_fits_quadratic_terms_on_the_shared_holdout():
+    import numpy as np
+
+    x = np.linspace(-5, 5, 80)
+    frame = pd.DataFrame({'x': x, 'target': 2 + 3 * x + 4 * x**2})
+    linear, polynomial = compare(frame, 'target', ['Linear Regression', 'Polynomial Regression'])
+    assert linear.metadata['test_positions'] == polynomial.metadata['test_positions']
+    assert linear.metrics['RMSE'] > 1
+    assert polynomial.metrics['RMSE'] < 1e-10
+    assert polynomial.metadata['fitted_preparation']['output_features'] == 2
+    wide = pd.DataFrame({f'x{i}': x + i for i in range(50)})
+    wide['target'] = frame['target']
+    with pytest.raises(ValueError, match='Quadratic terms exceed'):
+        train(wide, 'target', 'Polynomial Regression')
+
+
+@pytest.mark.parametrize('algorithm,message', [
+    ('Poisson Regression', 'nonnegative target'),
+    ('Gamma Regression', 'strictly positive target'),
+])
+def test_specialized_regression_requires_a_suitable_target(algorithm, message):
+    frame = pd.DataFrame({'x': range(20), 'target': range(-10, 10)})
+    with pytest.raises(ValueError, match=message):
+        train(frame, 'target', algorithm)

@@ -716,60 +716,344 @@ def preview_bulk_change(frame, kind, operation="", method="median", target="", t
                 applied_operations=["Trim whitespace","Lowercase labels"]
         if not columns:
             raise ValueError("No matching values remain in the active dataset.")
+    elif kind == "all":
+        return preview_fix_all(frame, method=method, target=target, task=task)
     else:
         raise ValueError("Choose a supported bulk cleaning action.")
 
+    return _build_bulk_preview(
+        frame,
+        plan=plan,
+        columns=columns,
+        mask=mask,
+        title=title,
+        action=action,
+        label=label,
+        note=note,
+        applied_operations=applied_operations,
+        target=target,
+        task=task,
+        changed_cells=changed_cells,
+        fill_label=fill_label,
+        bounds=bounds,
+        exploratory=exploratory,
+        compare_missing_only=(kind != "missing"),
+    )
+
+
+def _build_bulk_preview(
+    frame,
+    *,
+    plan,
+    columns,
+    mask,
+    title,
+    action,
+    label,
+    note,
+    applied_operations,
+    target="",
+    task="classification",
+    changed_cells=0,
+    fill_label="",
+    bounds=None,
+    exploratory=False,
+    compare_missing_only=True,
+    kind="",
+    resolved_items=None,
+):
+    """Execute a multi-step cleaning plan in memory and assemble its review payload."""
     if not plan:
         raise ValueError("No eligible changes were found.")
-    operation_label=action
-    replay=json.dumps({"batch_operations":plan},ensure_ascii=False,allow_nan=False,separators=(",",":"))
-    combined_operation={"operation":operation_label,"columns":columns,"value":replay,"label":label}
-    replay_plan=[{"operation":operation_label,"columns":columns,"value":replay}]
-    proposed=Transformation(**replay_plan[0]).preview(frame)
+    operation_label = action
+    replay = json.dumps({"batch_operations": plan}, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    combined_operation = {"operation": operation_label, "columns": columns, "value": replay, "label": label}
+    replay_plan = [{"operation": operation_label, "columns": columns, "value": replay}]
+    proposed = Transformation(**replay_plan[0]).preview(frame)
     if proposed.empty or not len(proposed.columns):
         raise ValueError("This bulk fix would remove every row or column.")
-    removed_rows=len(frame)-len(proposed)
-    positions=np.flatnonzero(mask)
-    aligned=removed_rows==0
+    removed_rows = len(frame) - len(proposed)
+    removed_columns = max(0, len(frame.columns) - len(proposed.columns))
+    positions = np.flatnonzero(mask) if mask is not None and len(mask) == len(frame) else np.array([], dtype=int)
+    aligned = removed_rows == 0
     if aligned:
-        equal=_equal_cells(frame,proposed)
-        changed_cells=int((~equal).sum())
-        if kind!="missing":
-            positions=np.flatnonzero((~equal).any(axis=1))
-        after_positions=positions
+        shared = [c for c in frame.columns if c in proposed.columns]
+        if shared:
+            equal = _equal_cells(frame[shared], proposed[shared])
+            changed_cells = int((~equal).sum())
+            if compare_missing_only:
+                changed_positions = np.flatnonzero((~equal).any(axis=1))
+                if len(changed_positions) or not len(positions):
+                    positions = changed_positions
+        if removed_columns and not len(positions):
+            positions = np.arange(min(PREVIEW_LIMIT, len(frame)))
+        after_positions = positions
     else:
-        after_positions=np.arange(min(PREVIEW_LIMIT,len(proposed)))
-    summary={"before_rows":len(frame),"after_rows":len(proposed),"before_columns":len(frame.columns),
-             "after_columns":len(proposed.columns),"affected_rows":int(len(positions)),
-             "changed_cells":changed_cells,"removed_rows":max(0,removed_rows),
-             "removed_columns":max(0,len(frame.columns)-len(proposed.columns)),
-             "before_missing":int(frame.isna().sum().sum()),"after_missing":int(proposed.isna().sum().sum()),
-             "before_duplicates":int(frame.duplicated().sum()),"after_duplicates":int(proposed.duplicated().sum())}
+        if not len(positions):
+            positions = np.arange(min(PREVIEW_LIMIT, len(frame)))
+        after_positions = np.arange(min(PREVIEW_LIMIT, len(proposed)))
+    affected_rows = max(int(len(positions)), 1 if (removed_rows or removed_columns or changed_cells) else 0)
+    summary = {
+        "before_rows": len(frame), "after_rows": len(proposed),
+        "before_columns": len(frame.columns), "after_columns": len(proposed.columns),
+        "affected_rows": affected_rows,
+        "changed_cells": changed_cells, "removed_rows": max(0, removed_rows),
+        "removed_columns": removed_columns,
+        "before_missing": int(frame.isna().sum().sum()), "after_missing": int(proposed.isna().sum().sum()),
+        "before_duplicates": int(frame.duplicated().sum()), "after_duplicates": int(proposed.duplicated().sum()),
+    }
     if fill_label:
-        summary["fill_method"]=fill_label
+        summary["fill_method"] = fill_label
     if bounds:
-        remaining=[]
+        remaining = []
         for item in bounds:
-            series=proposed[item["column"]].replace([np.inf,-np.inf],np.nan)
-            remaining.append(int(((series<item["lower"])|(series>item["upper"])).fillna(False).sum()))
-        summary["outliers_before"]=sum(item["outlier_count"] for item in bounds)
-        summary["outliers_after_original_bounds"]=sum(remaining)
-    receipt=cleaning_receipt(frame,proposed,summary,columns[0] if columns else "",operation_label)
-    receipt["scope"]="Bulk preview covering every currently eligible finding in the selected category."
-    receipt["requires_training_fold_fit"]=exploratory
+            if item["column"] not in proposed:
+                continue
+            series = proposed[item["column"]].replace([np.inf, -np.inf], np.nan)
+            remaining.append(int(((series < item["lower"]) | (series > item["upper"])).fillna(False).sum()))
+        summary["outliers_before"] = sum(item["outlier_count"] for item in bounds)
+        summary["outliers_after_original_bounds"] = sum(remaining)
+    receipt = cleaning_receipt(frame, proposed, summary, columns[0] if columns else "", operation_label)
+    receipt["scope"] = "Bulk preview covering every currently eligible finding in the selected category."
+    receipt["requires_training_fold_fit"] = exploratory
     receipt["warnings"].append(note)
-    receipt["target_shift"]=target_shift(frame,proposed,target,task)
-    return {"receipt":receipt,"operation":combined_operation,"operations":replay_plan,
-            "column":columns[0] if columns else "","before":_preview(frame,positions,columns),
-            "after":_preview(proposed,after_positions,columns),"summary":summary,"bounds":bounds,
-            "type_changes":[{"column":str(c),"before":str(frame[c].dtype),"after":str(proposed[c].dtype)}
-                            for c in frame.columns if c in proposed and frame[c].dtype!=proposed[c].dtype],
-            "aligned_rows":aligned,
-            "after_scope":"The After table shows retained rows; row positions change because duplicate, missing-answer or outlier rows were removed." if not aligned else "The same active row positions are shown after the proposed change.",
-            "caution":note+" Whole-dataset cleaning is exploratory; use training-only preprocessing for model evaluation.",
-            "exploratory":exploratory,"note":"Preview only; no data has changed. At most 30 rows and 20 columns are displayed.",
-            "bulk":{"title":title,"action":action,"columns":columns,"note":note,
-                    "applied_operations":applied_operations}}
+    receipt["target_shift"] = target_shift(frame, proposed, target, task)
+    bulk_info = {
+        "title": title, "action": action, "columns": columns, "note": note,
+        "applied_operations": applied_operations,
+    }
+    if kind:
+        bulk_info["kind"] = kind
+    if resolved_items:
+        bulk_info["resolved_items"] = resolved_items
+    return {
+        "receipt": receipt, "operation": combined_operation, "operations": replay_plan,
+        "column": columns[0] if columns else "",
+        "before": _preview(frame, positions, [c for c in columns if c in frame]),
+        "after": _preview(proposed, after_positions, [c for c in columns if c in proposed]),
+        "summary": summary, "bounds": bounds or [],
+        "type_changes": [{"column": str(c), "before": str(frame[c].dtype), "after": str(proposed[c].dtype)}
+                         for c in frame.columns if c in proposed and frame[c].dtype != proposed[c].dtype],
+        "aligned_rows": aligned,
+        "after_scope": (
+            "The After table shows retained rows; row positions change because duplicate, missing-answer or outlier rows were removed."
+            if not aligned else "The same active row positions are shown after the proposed change."
+        ),
+        "caution": note + " Whole-dataset cleaning is exploratory; use training-only preprocessing for model evaluation.",
+        "exploratory": exploratory,
+        "note": "Preview only; no data has changed. At most 30 rows and 20 columns are displayed.",
+        "bulk": bulk_info,
+    }
+
+
+def _collect_skewed_columns(frame, target=""):
+    skewed = []
+    for column in frame.select_dtypes(include="number").columns:
+        if column == target or pd.api.types.is_bool_dtype(frame[column]):
+            continue
+        finite = frame[column].replace([np.inf, -np.inf], np.nan)
+        if finite.notna().sum() > 8 and abs(finite.skew()) > 2 and finite.nunique(dropna=True) >= 2:
+            skewed.append(str(column))
+    return skewed
+
+
+def _apply_fix_step(proposed, plan, step):
+    candidate = Transformation(**step).preview(proposed)
+    if candidate.empty or not len(candidate.columns):
+        return proposed, False
+    plan.append(step)
+    return candidate, True
+
+
+def preview_fix_all(frame, method="median", target="", task="classification"):
+    """Build one atomic batch plan resolving all safely fixable data-quality findings."""
+    _check_frame(frame)
+    proposed = frame.copy(deep=True)
+    plan = []
+    resolved_items = []
+    applied_operations = []
+    touched_columns = []
+    exploratory = False
+    bounds = []
+    initial_skewed = _collect_skewed_columns(proposed, target=target)
+
+    # 1. Replace infinite numeric values first so downstream stats and imputation stay finite.
+    inf_cols = [
+        str(col) for col in proposed.select_dtypes(include="number").columns
+        if not pd.api.types.is_bool_dtype(proposed[col]) and proposed[col].isin([np.inf, -np.inf]).any()
+    ]
+    if inf_cols:
+        step = {"operation": "Replace infinity with missing", "columns": inf_cols, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Replace infinity with missing")
+            resolved_items.append({"title": "Infinite numeric values", "columns": inf_cols, "fixed_by": "Replace infinity with missing"})
+            touched_columns.extend(inf_cols)
+
+    # 2. Drop non-target empty/constant columns (retaining at least one column).
+    const_cols = [str(col) for col in proposed.columns if col != target and proposed[col].nunique(dropna=True) <= 1]
+    if const_cols and len(proposed.columns) - len(const_cols) >= 1:
+        step = {"operation": "Drop columns", "columns": const_cols, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Drop columns")
+            resolved_items.append({"title": "Empty or constant column", "columns": const_cols, "fixed_by": "Drop columns"})
+            touched_columns.extend(const_cols)
+
+    # 3. Clean surrounding whitespace and case-equivalent category labels.
+    ws_cols = []
+    for col in proposed.columns:
+        if pd.api.types.is_object_dtype(proposed[col]) or pd.api.types.is_string_dtype(proposed[col]) or isinstance(proposed[col].dtype, pd.CategoricalDtype):
+            if label_masks(proposed[col])["whitespace"].any():
+                ws_cols.append(str(col))
+    if ws_cols:
+        step = {"operation": "Trim whitespace", "columns": ws_cols, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Trim whitespace")
+            resolved_items.append({"title": "Surrounding whitespace", "columns": ws_cols, "fixed_by": "Trim whitespace"})
+            touched_columns.extend(ws_cols)
+
+    equiv_cols = []
+    for col in proposed.columns:
+        if pd.api.types.is_object_dtype(proposed[col]) or pd.api.types.is_string_dtype(proposed[col]) or isinstance(proposed[col].dtype, pd.CategoricalDtype):
+            if label_masks(proposed[col])["equivalent"].any():
+                equiv_cols.append(str(col))
+    if equiv_cols:
+        step = {"operation": "Lowercase labels", "columns": equiv_cols, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Lowercase labels")
+            resolved_items.append({"title": "Equivalent category labels", "columns": equiv_cols, "fixed_by": "Trim whitespace, Lowercase labels"})
+            touched_columns.extend(equiv_cols)
+
+    # 4. Remove exact duplicate rows before imputation/capping alters values.
+    if proposed.duplicated(keep="first").any():
+        step = {"operation": "Remove duplicates", "columns": [], "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Remove duplicates")
+            resolved_items.append({"title": "Repeated rows", "columns": [], "fixed_by": "Remove duplicates"})
+
+    # 5. Resolve missing values (drop missing target rows, drop all-empty features, fill remaining features).
+    missing_cols = [str(col) for col in proposed.columns if proposed[col].isna().any()]
+    if missing_cols:
+        fixed_missing_cols = []
+        if target and target in missing_cols and proposed[target].notna().any():
+            step = {"operation": "Drop missing rows", "columns": [target], "value": ""}
+            proposed, applied = _apply_fix_step(proposed, plan, step)
+            if applied:
+                applied_operations.append("Drop missing rows")
+                fixed_missing_cols.append(target)
+        rem_cols = [str(col) for col in proposed.columns if proposed[col].isna().any() and col != target]
+        all_empty = [col for col in rem_cols if proposed[col].isna().all()]
+        if all_empty and len(proposed.columns) - len(all_empty) >= 1:
+            step = {"operation": "Drop columns", "columns": all_empty, "value": ""}
+            proposed, applied = _apply_fix_step(proposed, plan, step)
+            if applied:
+                applied_operations.append("Drop columns")
+                fixed_missing_cols.extend(all_empty)
+        fillable = [col for col in rem_cols if col not in all_empty and col in proposed]
+        numeric_method = method if method in {"median", "mean", "most_frequent"} else "median"
+        num_missing = [col for col in fillable if pd.api.types.is_numeric_dtype(proposed[col]) and not pd.api.types.is_bool_dtype(proposed[col])]
+        cat_missing = [col for col in fillable if col not in num_missing]
+        if num_missing:
+            step = {"operation": "Fill missing", "columns": num_missing, "value": json.dumps({"method": numeric_method}, allow_nan=False)}
+            proposed, applied = _apply_fix_step(proposed, plan, step)
+            if applied:
+                applied_operations.append("Fill missing")
+                fixed_missing_cols.extend(num_missing)
+                exploratory = True
+        if cat_missing:
+            step = {"operation": "Fill missing", "columns": cat_missing, "value": json.dumps({"method": "most_frequent"}, allow_nan=False)}
+            proposed, applied = _apply_fix_step(proposed, plan, step)
+            if applied:
+                applied_operations.append("Fill missing")
+                fixed_missing_cols.extend(cat_missing)
+                exploratory = True
+        if fixed_missing_cols:
+            dedup_missing = list(dict.fromkeys(fixed_missing_cols))
+            resolved_items.append({"title": "Missing values", "columns": dedup_missing, "fixed_by": "Fill missing"})
+            touched_columns.extend(dedup_missing)
+
+    # 6. Cap non-target numeric IQR outliers and reduce remaining numeric skewness via Yeo-Johnson.
+    outlier_cols = []
+    for col in proposed.select_dtypes(include="number").columns:
+        if col == target or pd.api.types.is_bool_dtype(proposed[col]):
+            continue
+        if pd.api.types.is_integer_dtype(proposed[col]) and proposed[col].dropna().map(lambda v: abs(int(v)) > 2**53).any():
+            continue
+        _, ev = iqr_evidence(proposed, col)
+        if ev["outlier_count"]:
+            outlier_cols.append(str(col))
+            bounds.append(ev)
+    if outlier_cols:
+        step = {"operation": "Cap outliers (IQR) across columns", "columns": outlier_cols, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Cap outliers (IQR)")
+            exploratory = True
+            touched_columns.extend(outlier_cols)
+
+    skew_cols = _collect_skewed_columns(proposed, target=target)
+    transformed_skew = []
+    for col in skew_cols:
+        step = {"operation": "Transform measurement", "columns": [col], "value": json.dumps({"method": "yeo_johnson"}, allow_nan=False)}
+        try:
+            proposed, applied = _apply_fix_step(proposed, plan, step)
+        except ValueError:
+            applied = False
+        if applied:
+            transformed_skew.append(col)
+            applied_operations.append("Transform measurement")
+            exploratory = True
+            touched_columns.append(col)
+
+    post_outliers = []
+    for col in transformed_skew:
+        _, ev = iqr_evidence(proposed, col)
+        if ev["outlier_count"]:
+            post_outliers.append(col)
+    if post_outliers:
+        step = {"operation": "Cap outliers (IQR) across columns", "columns": post_outliers, "value": ""}
+        proposed, applied = _apply_fix_step(proposed, plan, step)
+        if applied:
+            applied_operations.append("Cap outliers (IQR)")
+            outlier_cols = list(dict.fromkeys([*outlier_cols, *post_outliers]))
+
+    if outlier_cols:
+        resolved_items.append({"title": "Potential outliers", "columns": list(dict.fromkeys(outlier_cols)), "fixed_by": "Cap outliers (IQR)"})
+    remaining_skewed = set(_collect_skewed_columns(proposed, target=target))
+    resolved_skew = [col for col in list(dict.fromkeys([*initial_skewed, *transformed_skew])) if col not in remaining_skewed]
+    if resolved_skew:
+        fixed_skew_by = "Transform measurement" if any(c in transformed_skew for c in resolved_skew) else "Cap outliers (IQR)"
+        resolved_items.append({"title": "Skewed numeric distribution", "columns": resolved_skew, "fixed_by": fixed_skew_by})
+
+    if not plan:
+        raise ValueError("No automatically fixable data-quality issues remain in this dataset.")
+
+    dedup_columns = list(dict.fromkeys(touched_columns))
+    resolved_names = ", ".join(item["title"] for item in resolved_items)
+    note = f"Applied safe automatic fixes together ({resolved_names})."
+    mask = np.zeros(len(frame), dtype=bool)
+    return _build_bulk_preview(
+        frame,
+        plan=plan,
+        columns=dedup_columns,
+        mask=mask,
+        title="All fixable findings",
+        action="Fix all data issues",
+        label="Fix all data-quality issues",
+        note=note,
+        applied_operations=list(dict.fromkeys(applied_operations)),
+        target=target,
+        task=task,
+        bounds=bounds,
+        exploratory=exploratory,
+        compare_missing_only=False,
+        kind="all",
+        resolved_items=resolved_items,
+    )
 
 
 def cleaning_receipt(before, after, summary, column, operation):

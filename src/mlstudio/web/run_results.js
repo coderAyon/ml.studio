@@ -1,5 +1,13 @@
 // Results are keyed by saved run ID. Only the selected run loads its prediction rows.
-const runResults = {selection: '', revision: 0, page: 0, evidence: null};
+const runResults = {
+  selection: '',
+  revision: 0,
+  page: 0,
+  evidence: null,
+  metricSelection: {},
+  metricPickerOpen: false,
+  pendingPredictModelId: null,
+};
 const runNumberFormat = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 7});
 const runMetricLabels = {R2:'R²', 'Adjusted R2':'Adjusted R²'};
 const runMetricUnits = {
@@ -17,30 +25,74 @@ function runValue(value) {
 function selectedRunResult() {
   const runs = state.experiments.filter(item => item.result?.metadata?.algorithm && item.result?.metrics);
   const session = state.model?.metadata;
-  const sessionSaved = session && runs.some(({result:{metadata}}) =>
+  let current = session && runs.find(({result:{metadata}}) =>
     ['algorithm','target','dataset_fingerprint','seconds'].every(key => session[key] === metadata[key]));
-  if (session && !sessionSaved) {
-    runs.push({id:'session', algorithm:session.algorithm, result:state.model});
+  if (session && !current) {
+    current = {id:'session', algorithm:session.algorithm, result:state.model};
+    runs.push(current);
   }
-  const selected = runs.find(run => String(run.id) === runResults.selection) || runs[0];
-  if (selected && String(selected.id) !== runResults.selection) {
-    runResults.selection = String(selected.id);
+  // Saved history opens by explicit selection. Only a current model can open by default.
+  const selected = runs.find(run => String(run.id) === runResults.selection) || current;
+  const selection = selected ? String(selected.id) : '';
+  if (selection !== runResults.selection) {
+    runResults.selection = selection;
     runResults.page = 0;
+    runResults.evidence = null;
   }
   return {runs, selected};
+}
+
+function holdoutMetricSelection(regression) {
+  const task = regression ? 'regression' : 'classification';
+  if (Object.prototype.hasOwnProperty.call(runResults.metricSelection, task)) {
+    return runResults.metricSelection[task];
+  }
+  return state?.preferences?.holdout_metrics?.[task] ?? null;
+}
+
+function saveHoldoutMetricSelection(regression, selection) {
+  const task = regression ? 'regression' : 'classification';
+  runResults.metricSelection[task] = selection;
+  const saved = {
+    classification: holdoutMetricSelection(false),
+    regression: holdoutMetricSelection(true),
+    [task]: selection,
+  };
+  const payload = saved.classification === null && saved.regression === null ? null : saved;
+  cmd('preferences', {holdout_metrics: payload});
 }
 
 function runMetricTable(result, regression) {
   const metrics = result.metrics;
   const entries = modelMetricOrder(metrics, regression);
-  return `<section class="panel run-metrics">${panelHead('Holdout metrics')}
-    <div class="table-scroll"><table><thead><tr><th scope="col">Metric</th><th scope="col">Value</th>
+  const selected = holdoutMetricSelection(regression);
+  const shown = selected === null ? entries : entries.filter(([key]) => selected.includes(key));
+  const task = regression ? 'regression' : 'classification';
+  const countBadge = selected !== null ? ` (${shown.length}/${entries.length})` : '';
+  const picker = `<details class="run-metric-picker" ${runResults.metricPickerOpen ? 'open' : ''}>
+    <summary class="button small">${icon('filter')}Select metrics${countBadge}</summary>
+    <div class="run-metric-picker-menu">
+      <div class="run-metric-picker-actions">
+        <button type="button" class="text-link" data-holdout-preset="all" data-holdout-task="${task}">Select all</button>
+        <button type="button" class="text-link" data-holdout-preset="core" data-holdout-task="${task}">Core metrics</button>
+      </div>
+      <div class="run-metric-picker-list">
+        ${entries.map(([key]) => {
+          const checked = selected === null || selected.includes(key);
+          return `<label><input type="checkbox" data-holdout-metric="${esc(key)}" data-holdout-task="${task}" ${checked ? 'checked' : ''}><span>${esc(runMetricLabels[key] || key)}</span></label>`;
+        }).join('')}
+      </div>
+    </div>
+  </details>`;
+  return `<section class="panel run-metrics">
+    <div class="panel-head"><div><h2>Holdout metrics</h2>${selected !== null ? `<p>Showing ${num(shown.length)} of ${num(entries.length)} metrics</p>` : ''}</div>${picker}</div>
+    ${shown.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Metric</th><th scope="col">Value</th>
     ${regression ? '<th scope="col">Unit</th>' : ''}</tr></thead><tbody>
-    ${entries.map(([key,value]) => `<tr><th scope="row">${esc(runMetricLabels[key] || key)}</th>
+    ${shown.map(([key,value]) => `<tr><th scope="row">${esc(runMetricLabels[key] || key)}</th>
       <td>${value === null ? 'Unavailable' : regression && key !== 'MAPE'
         ? runValue(value) : modelMetricText(value, regression, key)}</td>
       ${regression ? `<td>${esc(runMetricUnits[key] || '—')}</td>` : ''}</tr>`).join('')}
-    </tbody></table></div>
+    </tbody></table></div>` : `<div class="run-metric-empty"><p class="hint">No holdout metrics selected.</p><button type="button" class="button small" data-holdout-preset="all" data-holdout-task="${task}">Show all metrics</button></div>`}
     ${metrics['ROC-AUC note'] ? `<p class="hint run-metric-note">${esc(metrics['ROC-AUC note'])}</p>` : ''}</section>`;
 }
 
@@ -171,30 +223,144 @@ function renderRunEvidence(selected) {
       : '<p class="hint run-evidence-status">This run has no saved row-level predictions.</p>'}</section>`;
 }
 
+function runPrimaryMetricsHtml(result) {
+  const metrics = result?.metrics || {};
+  if (!result?.metadata?.algorithm) return `<span class="history-code">${metricSummary(result)}</span>`;
+  const regression = 'RMSE' in metrics;
+  const allEntries = modelMetricOrder(metrics, regression);
+  const chosen = holdoutMetricSelection(regression);
+  const defaults = regression
+    ? ['RMSE', 'MAE', 'R2']
+    : ['Accuracy', 'F1 (weighted)', 'Precision (weighted)', 'ROC-AUC', 'ROC-AUC (weighted OVR)'];
+  let picked = chosen !== null
+    ? allEntries.filter(([key]) => chosen.includes(key))
+    : allEntries.filter(([key]) => defaults.includes(key));
+  if (!picked.length) picked = allEntries.slice(0, 3);
+  else picked = picked.slice(0, 4);
+  if (!picked.length) return '<span class="hint">No summary metrics</span>';
+  return `<div class="history-metric-list">${picked.map(([key, value]) =>
+    `<span class="history-metric-chip"><small>${esc(runMetricLabels[key] || key)}</small><b>${modelMetricText(value, regression, key)}</b></span>`
+  ).join('')}</div>`;
+}
+
+function savedHistoryTable(items, {showInspect = false} = {}) {
+  return `<div class="table-scroll"><table class="saved-history-table"><thead><tr>
+    <th scope="col">Model &amp; run</th>
+    <th scope="col">Target &amp; validation</th>
+    <th scope="col">Saved metrics</th>
+    <th scope="col">Actions</th>
+  </tr></thead><tbody>${items.map(({entry, index, isEvaluated, isSelected}) => {
+    const metadata = entry.result?.metadata || {};
+    const label = metadata.display_name || entry.algorithm;
+    const savedModelId = entry.saved_model_id;
+    const isSavedRun = entry.id !== 'session';
+    const primaryActions = [];
+    const secondaryActions = [];
+    if (isEvaluated && isSavedRun) {
+      primaryActions.push(`<button type="button" class="button small ${isSelected ? 'history-viewing-btn' : 'primary'}" data-open-result-run="${entry.id}">${icon('box')}${isSelected ? 'Viewing' : 'View result'}</button>`);
+      primaryActions.push(`<button type="button" class="button small" data-export-run-pdf="${entry.id}" ${state.busy ? 'disabled' : ''}>${icon('download')}Export PDF</button>`);
+      if (savedModelId) {
+        secondaryActions.push(`<button type="button" class="button small history-load-btn" data-load-saved-model="${savedModelId}" data-redirect-predictions="true" ${state.busy ? 'disabled' : ''}>${icon('play')}Load &amp; predict</button>`);
+      }
+    }
+    if (showInspect && index >= 0) {
+      secondaryActions.push(`<button type="button" class="text-link" data-experiment="${index}">Inspect ↗</button>`);
+    }
+    if (isSavedRun) {
+      secondaryActions.push(`<button type="button" class="history-delete" data-delete-experiment="${entry.id}" data-delete-label="${esc(entry.algorithm)}" aria-label="Delete ${esc(entry.algorithm)} from history" ${state.busy ? 'disabled' : ''}>Delete</button>`);
+    }
+    const targetLabel = metadata.target || (entry.result?.research ? 'Research comparison' : 'Numeric exploration');
+    const validationLabel = `${metadata.protocol || 'Local run'}${metadata.test_rows ? ` · ${num(metadata.test_rows)} test rows` : ''}`;
+    return `<tr class="${isSelected ? 'saved-history-row-active' : ''}">
+      <th scope="row">
+        <div class="saved-history-identity">
+          <div class="saved-history-title">
+            <b>${esc(label)}</b>
+            ${metadata.display_name && metadata.display_name !== entry.algorithm ? `<span class="tag">${esc(entry.algorithm)}</span>` : ''}
+            ${isSelected ? '<span class="tag green">Viewing</span>' : ''}
+            ${savedModelId ? '<span class="tag purple">Model saved</span>' : ''}
+          </div>
+          <div class="saved-history-run-meta">
+            ${isSavedRun ? `<span class="saved-history-run-id">#${entry.id}</span><span>${esc(entry.created)} UTC</span>` : '<span class="saved-history-run-id">Current session</span>'}
+          </div>
+        </div>
+      </th>
+      <td>
+        <div class="saved-history-target">
+          <div class="saved-history-target-name"><span class="saved-history-target-dot" aria-hidden="true"></span><b>${esc(targetLabel)}</b></div>
+          <small class="saved-history-validation">${esc(validationLabel)}</small>
+        </div>
+      </td>
+      <td>${runPrimaryMetricsHtml(entry.result)}</td>
+      <td><div class="saved-history-action-cell">
+        ${primaryActions.length ? `<div class="history-actions">${primaryActions.join('')}</div>` : ''}
+        ${secondaryActions.length ? `<div class="history-secondary-actions">${secondaryActions.join('')}</div>` : ''}
+      </div></td>
+    </tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+function runPicker(runs, selected) {
+  return `<div class="run-picker"><label for="saved-result-run">Evaluated run</label><select id="saved-result-run">
+    ${selected ? '' : '<option value="" selected disabled>Choose a saved run</option>'}
+    ${runs.map(run => `<option value="${run.id}" ${run === selected ? 'selected' : ''}>${esc(run.algorithm)} ·
+      ${run.id === 'session' ? 'current session' : `#${run.id} · ${esc(run.created)} UTC`}</option>`).join('')}
+  </select></div>`;
+}
+
 function renderRunResults() {
   const {runs,selected} = selectedRunResult();
   const heading = title('Results','Metrics and predictions from completed runs.',pageButton('Full history','history','history'));
-  if (!selected) return heading + empty('chart','No evaluated models yet','Run Train & test in Model Lab.',
-    pageButton('Open Model Lab','brain','models',true));
+  if (!selected) {
+    const train = pageButton('Open Model Lab','brain','models',true);
+    if (!runs.length) return heading + empty('chart','No evaluated models yet','Run Train & test in Model Lab.',train);
+    const historyItems = runs.map(entry => ({
+      entry,
+      index: state.experiments.indexOf(entry),
+      isEvaluated: true,
+      isSelected: false,
+    }));
+    return heading + `<section class="panel run-overview"><div class="run-overview-head">
+      <div><h2>Saved result history</h2><p>${num(runs.length)} saved evaluation ${runs.length === 1 ? 'run is' : 'runs are'} stored on this device. Open any run to view tables, export a PDF, or reuse its model.</p></div>
+      ${runPicker(runs, selected)}
+    </div><div class="run-overview-meta">${train}${pageButton('Result history','history','history')}</div></section>
+    <section class="panel saved-history-panel">
+      ${panelHead('Saved evaluation runs', 'Metrics, holdout predictions, and PDF reports remain saved across restarts.', `<span class="tag green">${num(runs.length)} saved</span>`)}
+      ${savedHistoryTable(historyItems, {showInspect: false})}
+    </section>`;
+  }
   const {metadata,metrics} = selected.result;
   const regression = 'RMSE' in metrics;
   const baseline = metadata.diagnostics?.baseline;
   const activeSession = selected.id === 'session' || (state.model && ['algorithm','target','dataset_fingerprint','seconds']
     .every(key => state.model.metadata[key] === metadata[key]));
+  const savedModelId = selected.saved_model_id;
+  const exportActions = `${button('Export PDF','download','result_pdf_export',true,state.busy)}
+    ${activeSession && state.result_brief ? button('Export result brief','report','result_brief_export',false,state.busy) : ''}`;
+  const modelActions = activeSession
+    ? `${button('Save model','folder','save_model',false,state.busy)}${pageButton('Use for predictions','play','predictions')}`
+    : (savedModelId ? `<button type="button" class="button" data-export-saved-model="${savedModelId}" ${state.busy?'disabled':''}>${icon('folder')}Save model</button>
+      <button type="button" class="button" data-load-saved-model="${savedModelId}" data-redirect-predictions="true" ${state.busy?'disabled':''}>${icon('play')}Load &amp; predict</button>` : '');
+  const savedRuns = runs.filter(run => run.id !== 'session');
+  const historyDrawer = savedRuns.length
+    ? `<details class="panel saved-history-drawer"><summary>Saved result history · ${num(savedRuns.length)} ${savedRuns.length === 1 ? 'run' : 'runs'} stored across sessions</summary>${savedHistoryTable(savedRuns.map(entry => ({
+      entry,
+      index: state.experiments.indexOf(entry),
+      isEvaluated: true,
+      isSelected: String(entry.id) === runResults.selection,
+    })), {showInspect: false})}</details>`
+    : '';
   return heading + `<section class="panel run-overview">
     <div class="run-overview-head"><div><h2>${esc(selected.algorithm)}</h2>
       <p>${esc(metadata.target || '—')} · ${esc(metadata.protocol || 'Evaluation')}</p></div>
-      <div class="run-picker"><label for="saved-result-run">Evaluated run</label><select id="saved-result-run">
-        ${runs.map(run => `<option value="${run.id}" ${run === selected ? 'selected' : ''}>${esc(run.algorithm)} ·
-          ${run.id === 'session' ? 'current session' : `#${run.id} · ${esc(run.created)} UTC`}</option>`).join('')}
-      </select></div></div>
+      ${runPicker(runs, selected)}</div>
     <div class="run-overview-meta"><span><b>${num(metadata.training_rows)}</b> training rows</span>
       <span><b>${num(metadata.test_rows)}</b> test rows</span>
       ${preprocessingBadge(metadata)}
       ${baseline ? `<span>${esc(baseline.name)} · ${esc(baseline.metric)} <b>${modelMetricText(baseline.value,regression,baseline.metric)}</b></span>` : ''}
       ${metadata.features?.length ? `<details><summary>${num(metadata.features.length)} input columns</summary>
-        <ul>${metadata.features.map(name => `<li>${esc(name)}</li>`).join('')}</ul></details>` : ''}
-      ${activeSession && state.result_brief ? button('Export result brief','download','result_brief_export',false,state.busy) : ''}
+        <ul>${metadata.features.map(name => `<li>${esc(name)}</li>`).join('')}</ul></details>` : ''}</div>
+    <div class="run-overview-actions">${exportActions}${modelActions}
       ${selected.id !== 'session' ? `<button type="button" class="text-link history-delete"
         data-delete-experiment="${selected.id}" data-delete-label="${esc(selected.algorithm)}">Delete run</button>` : ''}</div>
     ${metadata.warnings?.length ? `<details class="run-warnings"><summary>Validation notes</summary>
@@ -204,7 +370,32 @@ function renderRunResults() {
   <div class="run-evidence">${renderRunEvidence(selected)}</div>
   ${renderFittedPreparation(metadata)}
   ${state.comparison.length ? `<details class="panel run-comparison"><summary>Latest algorithm comparison</summary>
-    ${comparisonDecisionMatrix()}</details>` : ''}`;
+    ${comparisonDecisionMatrix()}</details>` : ''}
+  ${historyDrawer}`;
+}
+
+function renderResultHistory() {
+  const experiments = state.experiments || [];
+  const header = title(
+    'Result history',
+    `${num(state.experiment_count || experiments.length)} saved evaluation and exploration runs stored on this device.`,
+    `${button('New experiment','plus','go_models',true)}${pageButton('Evaluation results','box','results')}`
+  );
+  if (!experiments.length) {
+    return header + `<section class="panel">${empty('history','No saved experiment results yet.','Train a model in Model Lab to save metrics, holdout predictions, and PDF reports here.',pageButton('Open Model Lab','brain','models',true))}</section>`;
+  }
+  const items = experiments.map((entry, index) => ({
+    entry,
+    index,
+    isEvaluated: Boolean(entry.result?.metadata?.algorithm && entry.result?.metrics),
+    isSelected: String(entry.id) === runResults.selection,
+  }));
+  const totalCount = state.experiment_count || experiments.length;
+  return header + `<section class="panel saved-history-panel">
+    ${panelHead('Saved result history', 'View full evaluation tables, export formatted PDF reports, or reload archived models for predictions.', '<span class="tag green">Local SQLite</span>')}
+    ${savedHistoryTable(items, {showInspect: true})}
+    <div class="table-footer"><span>Showing ${num(experiments.length)} of ${num(totalCount)} saved experiments</span><span>Results remain saved on this device across restarts</span></div>
+  </section>`;
 }
 
 function loadRunEvidence() {
@@ -225,11 +416,39 @@ function loadRunEvidence() {
 }
 
 window.studioPages.results = renderRunResults;
+window.studioPages.history = renderResultHistory;
 const currentModelDiagnostics = window.studioPages.model_diagnostics;
 window.studioPages.model_diagnostics = () => currentModelDiagnostics() + renderHoldoutEvidence();
 studentPages.results = ['Results','Metrics and predictions from completed runs.'];
+studentPages.history = ['Result history','Saved evaluation and exploration results preserved locally across sessions.'];
+
+const runResultsAction = doAction;
+doAction = function(action) {
+  if (action === 'result_pdf_export' || action === 'result_brief_export') {
+    const selected = selectedRunResult().selected;
+    if (!selected) return toast('Select an evaluated run first.', 'error');
+    const experiment_id = selected.id === 'session' ? 'session' : Number(selected.id);
+    if (action === 'result_pdf_export') {
+      const regression = 'RMSE' in selected.result.metrics;
+      const selected_metrics = holdoutMetricSelection(regression);
+      return cmd('result_pdf_export', {experiment_id, selected_metrics});
+    }
+    return cmd('result_brief_export', {experiment_id});
+  }
+  return runResultsAction(action);
+};
+
 const runResultRender = render;
 render = function() {
+  if (runResults.pendingPredictModelId && !state?.busy) {
+    const targetId = runResults.pendingPredictModelId;
+    if (state?.saved_models?.some(item => item.id === targetId && item.active)) {
+      runResults.pendingPredictModelId = null;
+      navigate('predictions');
+      return;
+    }
+    if (state?.status === 'Operation failed') runResults.pendingPredictModelId = null;
+  }
   const completion = state?.model_lab_completion;
   if (runResults.evidence && !state?.experiments.some(item => item.id === runResults.evidence.id)) {
     runResults.evidence = null;
@@ -245,17 +464,98 @@ render = function() {
     }
   }
   runResultRender();
+  const picker = view.page === 'results' ? document.getElementById('saved-result-run') : null;
+  if (picker && picker.value !== runResults.selection) picker.value = runResults.selection;
   loadRunEvidence();
 };
 
+document.addEventListener('toggle', event => {
+  if (!event.target.classList?.contains('run-metric-picker')) return;
+  runResults.metricPickerOpen = event.target.open;
+}, true);
+
 document.addEventListener('change', event => {
-  if (event.target.id !== 'saved-result-run') return;
-  runResults.selection = event.target.value;
-  runResults.page = 0;
-  render();
-  content.querySelector('#saved-result-run')?.focus({preventScroll:true});
+  if (event.target.id === 'saved-result-run') {
+    runResults.selection = event.target.value;
+    runResults.page = 0;
+    render();
+    content.querySelector('#saved-result-run')?.focus({preventScroll:true});
+    return;
+  }
+  if (event.target.hasAttribute('data-holdout-metric')) {
+    const regression = event.target.dataset.holdoutTask === 'regression';
+    const inputs = [...content.querySelectorAll('.run-metric-picker-list [data-holdout-metric]')];
+    const checked = inputs.filter(input => input.checked).map(input => input.dataset.holdoutMetric);
+    const next = checked.length === inputs.length ? null : checked;
+    saveHoldoutMetricSelection(regression, next);
+    render();
+    return;
+  }
 });
+
 document.addEventListener('click', event => {
+  const picker = content.querySelector('.run-metric-picker[open]');
+  if (picker && !picker.contains(event.target) && !event.target.closest('[data-holdout-preset]')) {
+    runResults.metricPickerOpen = false;
+    picker.open = false;
+  }
+  const preset = event.target.closest('[data-holdout-preset]');
+  if (preset) {
+    const regression = preset.dataset.holdoutTask === 'regression';
+    if (preset.dataset.holdoutPreset === 'all') {
+      saveHoldoutMetricSelection(regression, null);
+    } else {
+      const core = regression
+        ? ['RMSE', 'MAE', 'R2']
+        : ['Accuracy', 'Precision (weighted)', 'Recall (weighted)', 'F1 (weighted)', 'ROC-AUC', 'ROC-AUC (weighted OVR)'];
+      const selected = selectedRunResult().selected;
+      const available = selected ? Object.keys(selected.result.metrics || {}) : core;
+      const chosen = core.filter(key => available.includes(key));
+      saveHoldoutMetricSelection(regression, chosen.length ? chosen : null);
+    }
+    render();
+    return;
+  }
+  const openRun = event.target.closest('[data-open-result-run]:not(:disabled)');
+  if (openRun) {
+    runResults.selection = String(openRun.dataset.openResultRun);
+    runResults.page = 0;
+    runResults.evidence = null;
+    navigate('results');
+    return;
+  }
+  const exportRunPdf = event.target.closest('[data-export-run-pdf]:not(:disabled)');
+  if (exportRunPdf && !state.busy) {
+    const runId = Number(exportRunPdf.dataset.exportRunPdf);
+    const run = state.experiments.find(item => item.id === runId);
+    const regression = 'RMSE' in (run?.result?.metrics || {});
+    cmd('result_pdf_export', {
+      experiment_id: runId,
+      selected_metrics: run ? holdoutMetricSelection(regression) : null,
+    });
+    return;
+  }
+  const loadSaved = event.target.closest('[data-load-saved-model]:not(:disabled)');
+  if (loadSaved && !state.busy) {
+    const id = Number(loadSaved.dataset.loadSavedModel);
+    if (loadSaved.dataset.redirectPredictions === 'true') runResults.pendingPredictModelId = id;
+    cmd('load_saved_model', {id});
+    return;
+  }
+  const exportSaved = event.target.closest('[data-export-saved-model]:not(:disabled)');
+  if (exportSaved && !state.busy) {
+    cmd('export_saved_model', {id: Number(exportSaved.dataset.exportSavedModel)});
+    return;
+  }
+  const deleteSaved = event.target.closest('[data-delete-saved-model]:not(:disabled)');
+  if (deleteSaved && !state.busy) {
+    const id = Number(deleteSaved.dataset.deleteSavedModel);
+    const label = deleteSaved.dataset.savedModelLabel || 'this saved model';
+    if (window.confirm(`Remove “${label}” from your saved models library?`)) {
+      cmd('delete_saved_model', {id});
+    }
+    return;
+  }
   const page = event.target.closest('[data-run-rows-page]:not(:disabled)');
   if (!page || view.page !== 'results') return;
   const selected = selectedRunResult().selected;

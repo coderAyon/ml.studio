@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QApplication
 
 from mlstudio.data import DatasetVersions
@@ -31,11 +31,19 @@ def workspace_window(tmp_path):
         yield window
     finally:
         window.close()
+        window.view.setPage(None)
+        window.web_page.deleteLater()
+        window.profile.deleteLater()
+        window.controller.deleteLater()
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
 
 
 def test_home_and_data_are_distinct_modules(workspace_window):
     window = workspace_window
+    assert window.windowTitle() == "Machine Learning Studio"
+    assert evaluate(window, "document.title") == "Machine Learning Studio"
     assert evaluate(window, "document.querySelector('.easy-dataset-table') === null")
     assert evaluate(window, "document.querySelector('#active-dataset-name').textContent") == "sample.csv"
     facts = json.loads(evaluate(window, "JSON.stringify([...document.querySelectorAll('.workspace-dataset-facts dd')].map(value=>value.textContent))"))
@@ -71,6 +79,7 @@ def test_dashboard_profile_and_responsive_chart_settings(workspace_window):
     wait_for(window, "studioUI.page==='data' && !!document.querySelector('[data-convert-field]')")
     evaluate(window, "document.querySelector('[data-visuals-tab=charts]').click();true")
     wait_for(window, "!!document.querySelector('.dv-stage .dv-result') && !state.busy")
+    assert evaluate(window, "!document.querySelector('.dv-outlier-rows, .dv-calculations, [data-action=dv_rows], #scatter-brush') && !document.querySelector('#content').textContent.includes('Selected records')")
     assert evaluate(window, """document.querySelector('.dv-plot').getBoundingClientRect().top < innerHeight &&
         document.querySelector('.dv-workspace').getBoundingClientRect().left >=
         document.querySelector('.dv-result').getBoundingClientRect().right""")
@@ -102,6 +111,7 @@ def test_explore_draws_on_demand_and_refreshes_a_reimported_file(workspace_windo
     window.bridge.publish()
     wait_for(window, "state.dataset_visuals?.kind==='scatter' && !state.busy")
     assert evaluate(window, "document.querySelector('#dv-x').value==='distance' && document.querySelector('#dv-y').value==='time'")
+    assert evaluate(window, "!!document.querySelector('#linked-scatter') && !document.querySelector('.dv-outlier-rows, .dv-calculations, #scatter-brush') && !document.querySelector('#content').textContent.includes('Selected records')")
 
 
 def test_compact_home_headers_and_code_lab_navigation(workspace_window):
@@ -140,7 +150,10 @@ def test_data_tabs_share_one_set_of_file_actions(workspace_window):
             document.querySelector('[data-studio-data-tab][aria-pressed=true]').dataset.studioDataTab === '{tab}'""")
         for name, selector in selectors.items():
             assert evaluate(window, f"!!document.querySelector('#studio-data-view {selector}')") == (name == tab)
-        for action in ("import", "import_advanced", "export_csv", "save", "remove_dataset"):
+        assert evaluate(window, "!document.querySelector('.outlier-overview, .outlier-limits')")
+        assert evaluate(window, "!!document.querySelector('#studio-data-view .studio-data-view-heading')") == (tab != "rows")
+        assert evaluate(window, "document.querySelectorAll('#content [data-action=import]').length") == 0
+        for action in ("import_advanced", "export_csv", "save", "remove_dataset"):
             assert evaluate(window, f"document.querySelectorAll('[data-action={action}]').length") == 1
         assert evaluate(window, "!document.querySelector('.studio-file-menu').open")
         assert evaluate(window, "document.querySelectorAll('[data-studio-data-tab]').length === 3 && !document.querySelector('[data-tab]')")
@@ -211,7 +224,7 @@ def test_dataset_pipeline_editor_previews_edits_and_applies_one_version(workspac
 
 
 def test_redesigned_shell_imports_excel_trains_and_reopens_a_named_model(workspace_window, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
     from sklearn.datasets import load_iris
 
     window = workspace_window
@@ -226,12 +239,17 @@ def test_redesigned_shell_imports_excel_trains_and_reopens_a_named_model(workspa
         return "Iris", True
     monkeypatch.setattr(QInputDialog, "getItem", choose_sheet)
     before = workbook.read_bytes()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *_: (str(workbook),""))
-    evaluate(window,"studioUI.navigate('home');document.querySelector('#content [data-action=import]').click();true")
+    assert evaluate(window, "document.querySelector('#content > .page-title [data-action=remove_dataset]') !== null && document.querySelector('#content > .page-title [data-action=import]') === null")
+    evaluate(window,"document.querySelector('#content > .page-title [data-action=remove_dataset]').click();true")
+    wait_for(window,"state.dataset === null && studioUI.page === 'home'")
+    evaluate(window,"document.querySelector('#content [data-action=import]').click();true")
     wait_for(window,"state.dataset?.rows===150 && studioUI.page==='home' && !state.busy")
     assert sheet_prompts == [["Readme", "Iris"]]
     assert evaluate(window, "state.dataset.worksheet") == "Iris"
     assert evaluate(window, "document.querySelector('#active-dataset-name').textContent") == "iris.xlsx"
+    assert evaluate(window, "document.querySelector('#content > .page-title [data-action=remove_dataset]') !== null && document.querySelector('#content > .page-title [data-action=import]') === null")
     evaluate(window,"document.querySelector('#navigation [data-page=models]').click();true")
     assert evaluate(window, "document.querySelector('#minimal-target').getAttribute('aria-describedby')==='studio-prediction-target-hint'")
     evaluate(window,"const choice=document.querySelector('#minimal-target');choice.value='target';choice.dispatchEvent(new Event('change',{bubbles:true}));true")
@@ -321,6 +339,125 @@ def test_redesigned_shell_imports_excel_trains_and_reopens_a_named_model(workspa
         state.comparison.every(item=>item.result.metadata.test_rows===30)""")
 
 
+def test_model_lab_exposes_and_runs_the_regression_catalog(workspace_window):
+    window = workspace_window
+    controller = window.controller
+    controller.dataset = DatasetVersions(pd.DataFrame({
+        'x': range(40), 'target': [1 + x * .2 + x*x * .05 for x in range(40)],
+    }))
+    controller.refresh_data()
+    controller.target.setCurrentText('')
+    window.bridge.publish()
+    wait_for(window, "state.dataset.rows === 40 && state.target === ''")
+    evaluate(window, "studioUI.navigate('models'); true")
+    assert evaluate(window, """document.querySelector('.model-algorithm-field').textContent.includes('choose Regression') &&
+        ![...document.querySelector('#minimal-algorithm').options].some(item => item.value === 'Linear Regression')""")
+    evaluate(window, """(() => {
+        const target = document.querySelector('#minimal-target');
+        target.value = 'target';
+        target.dispatchEvent(new Event('change', {bubbles:true}));
+        return true;
+    })()""")
+    wait_for(window, "state.target === 'target' && document.querySelector('#minimal-task').value === 'regression'")
+    assert evaluate(window, """(() => {
+        const select = document.querySelector('#minimal-algorithm');
+        const methods = [...select.options].slice(1).map(option => option.value).sort();
+        const compared = [...document.querySelectorAll('[data-compare-method]')].map(input => input.dataset.compareMethod).sort();
+        return select.selectedOptions[0].textContent.includes('Linear Regression') &&
+            JSON.stringify(methods) === JSON.stringify(state.regression_algorithms) &&
+            JSON.stringify(compared) === JSON.stringify(methods) &&
+            ['Polynomial Regression','Huber Regression','Poisson Regression','Histogram Gradient Boosting Regressor']
+                .every(name => methods.includes(name));
+    })()""")
+    evaluate(window, """(() => {
+        const methods = [...document.querySelectorAll('[data-compare-method]')];
+        methods.forEach(input => {input.checked = ['Linear Regression','Polynomial Regression'].includes(input.dataset.compareMethod);});
+        methods.find(input => input.checked).dispatchEvent(new Event('change', {bubbles:true}));
+        document.querySelector('[data-action=simple_compare]').click();
+        return true;
+    })()""")
+    wait_for(window, "state.comparison.length === 2 && !state.busy && studioUI.page === 'results'")
+    assert evaluate(window, """(() => {
+        const results = state.comparison;
+        const linear = results.find(run => run.algorithm === 'Linear Regression');
+        const polynomial = results.find(run => run.algorithm === 'Polynomial Regression');
+        return linear.result.metrics.RMSE > 1 && polynomial.result.metrics.RMSE < 1e-10 &&
+            JSON.stringify(linear.result.metadata.test_positions) === JSON.stringify(polynomial.result.metadata.test_positions);
+    })()""")
+
+
+def test_algorithm_comparison_uses_responsive_selectable_tiles(workspace_window):
+    window = workspace_window
+    controller = window.controller
+    controller.dataset = DatasetVersions(pd.DataFrame({'value': range(20), 'target': ['A', 'B'] * 10}))
+    controller.refresh_data()
+    controller.target.setCurrentText('')
+    window.bridge.publish()
+    wait_for(window, "state.dataset.rows === 20 && state.target === ''")
+    evaluate(window, "studioUI.navigate('models'); document.querySelector('.model-lab-compare > summary').click(); true")
+    assert evaluate(window, """(() => {
+        const panel = document.querySelector('.model-lab-compare');
+        const choices = panel.querySelector('[data-compare-featured]');
+        return getComputedStyle(choices).display === 'grid' &&
+            getComputedStyle(choices).gridTemplateColumns.split(' ').length === 3 &&
+            panel.querySelector('summary [data-compare-selected-count]').textContent === '3 selected' &&
+            panel.querySelector('[data-action=simple_compare]').disabled &&
+            panel.querySelector('[data-compare-selection-help]').textContent.includes('target column');
+    })()""")
+    evaluate(window, """document.querySelector('.model-more-algorithms > summary').click();
+        document.querySelector('[data-compare-method=KNN]').closest('label').click(); true""")
+    assert evaluate(window, """document.querySelector('[data-compare-method=KNN]').checked &&
+        document.querySelector('[data-compare-selected-count]').textContent === '4 selected'""")
+
+    window.resize(800, 680)
+    wait_for(window, "innerWidth <= 850")
+    assert evaluate(window, """(() => {
+        const panel = document.querySelector('.model-lab-compare');
+        const columns = [...panel.querySelectorAll('.compare-method-grid')].map(grid =>
+            getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+        return columns.length === 2 && columns.every(count => count >= 1 && count < 3) &&
+            panel.scrollWidth <= panel.clientWidth + 1;
+    })()""")
+
+
+def test_model_lab_checks_stratified_holdout_before_training(workspace_window):
+    window = workspace_window
+    controller = window.controller
+    controller.dataset = DatasetVersions(pd.DataFrame({
+        'value': range(20), 'target': ['common'] * 18 + ['rare'] * 2,
+        'invalid': ['common'] * 19 + ['rare'],
+    }))
+    controller.refresh_data()
+    controller.target.setCurrentText('')
+    window.bridge.publish()
+    wait_for(window, "state.dataset.rows === 20 && state.target === ''")
+    evaluate(window, "studioUI.navigate('models'); true")
+    assert evaluate(window, """document.querySelector('.easy-training-plan').textContent.includes('Choose a target') &&
+        !document.querySelector('.easy-training-plan').textContent.includes('rows')""")
+
+    def change(selector, value):
+        evaluate(window, f"""(() => {{
+            const field = document.querySelector('{selector}');
+            field.value = {json.dumps(value)};
+            field.dispatchEvent(new Event('change', {{bubbles:true}}));
+            return true;
+        }})()""")
+
+    change('#minimal-target', 'invalid')
+    wait_for(window, "document.querySelector('.easy-training-plan').textContent.includes('at least two rows')")
+    assert evaluate(window, """document.querySelector('[data-action=simple_train]').disabled &&
+        document.querySelector('[data-action=simple_compare]').disabled""")
+    change('#minimal-target', 'target')
+    change('#easy-test-size', '0.1')
+    wait_for(window, """document.querySelector('.easy-training-plan').textContent.includes('18 rows') &&
+        document.querySelector('.easy-training-plan').textContent.includes('Some classes have no test rows')""")
+    assert evaluate(window, "!document.querySelector('[data-action=simple_train]').disabled")
+    evaluate(window, "document.querySelector('[data-action=simple_train]').click(); true")
+    wait_for(window, "!state.busy && state.model?.metadata.protocol === 'Stratified holdout'")
+    assert controller.result.metadata['training_rows'] == 18
+    assert controller.result.metadata['test_rows'] == 2
+
+
 def test_model_lab_explains_row_limit_before_showing_a_split(workspace_window):
     window = workspace_window
     controller = window.controller
@@ -334,6 +471,20 @@ def test_model_lab_explains_row_limit_before_showing_a_split(workspace_window):
         document.querySelector('[data-action=simple_compare]').disabled &&
         document.querySelector('[data-model-input-problem]').textContent.includes(num(state.training_limits.max_rows)) &&
         !document.querySelector('.easy-training-plan').textContent.includes('Planned train')""")
+    assert evaluate(window, """(() => {
+        const mh = document.querySelector('#model-lab-model-heading').getBoundingClientRect();
+        const vh = document.querySelector('#model-lab-validation-heading').getBoundingClientRect();
+        const sf = document.querySelector('.model-lab-split .form-field').getBoundingClientRect();
+        const sp = document.querySelector('.easy-training-plan').getBoundingClientRect();
+        const cIn = document.querySelector('#model-param-C').getBoundingClientRect();
+        const tSel = document.querySelector('#model-tune').getBoundingClientRect();
+        return document.querySelectorAll('label.form-field').length === 0
+            && !!document.querySelector('[data-model-input-problem] [data-model-filter-rows]')
+            && Math.abs(mh.top - vh.top) <= 2
+            && Math.abs(sf.top - sp.top) <= 1
+            && Math.abs(cIn.top - tSel.top) <= 1
+            && Math.abs(cIn.height - tSel.height) <= 1;
+    })()""")
     evaluate(window, "document.querySelector('[data-model-filter-rows]').click();true")
     wait_for(window,"view.page==='preprocessing' && !!document.querySelector('[data-prep-area=filters]')")
 
@@ -372,7 +523,9 @@ def test_model_lab_reuses_saved_group_design_and_labels_exploratory_runs(workspa
     assert evaluate(window, "!state.preprocessing.training_preview.numeric_columns.includes('entity')")
 
     evaluate(window, "studioUI.navigate('models');window.confirm=()=>true;true")
-    assert evaluate(window, "document.querySelector('.easy-training-plan').textContent.includes('Grouped holdout')")
+    wait_for(window, """document.querySelector('.easy-training-plan').textContent.includes('Grouped holdout') &&
+        document.querySelector('.easy-training-plan').textContent.includes('84 rows') &&
+        document.querySelector('.easy-training-plan').textContent.includes('36 rows')""")
     evaluate(window, "document.querySelector('[data-action=simple_train]').click();true")
     wait_for(window, "state.model?.metadata.protocol==='Grouped holdout' && !state.busy")
     meta = controller.result.metadata
@@ -668,12 +821,14 @@ def test_workflow_preprocess_is_an_opt_in_recipe_like_orange(workspace_window):
 
 def test_empty_workspace_hides_dataset_card_but_keeps_import_action(workspace_window):
     window = workspace_window
+    assert evaluate(window, "document.querySelector('#content > .page-title [data-action=remove_dataset]') !== null && document.querySelector('#content > .page-title [data-action=import]') === null")
     window.controller.dataset = None
     window.controller.source = None
     window.bridge.publish()
     wait_for(window, "window.appState.dataset === null && document.querySelector('.sidebar-dataset') === null")
 
     assert evaluate(window, "document.querySelector('.workspace-mode') !== null")
+    assert evaluate(window, "document.querySelector('#content > .page-title [data-action=remove_dataset]') === null")
     assert evaluate(window, "document.querySelector('#content [data-action=import]') !== null")
 
 
@@ -701,6 +856,37 @@ def test_machine_learning_sidebar_hides_scrollbar_and_keeps_scroll_access(worksp
     evaluate(window, "document.querySelector('[data-workspace-mode=business]').click(); true")
     wait_for(window, "state.business.enabled && document.body.classList.contains('business-mode')")
     assert evaluate(window, "getComputedStyle(document.querySelector('#navigation')).scrollbarWidth !== 'none'")
+
+
+def test_code_lab_editor_fits_multiline_and_wrapped_text(workspace_window):
+    window = workspace_window
+    window.resize(800, 640)
+    evaluate(window, "studioUI.navigate('code_lab'); true")
+    wait_for(window, "innerWidth <= 850 && !!document.querySelector('.python .code-editor')")
+    evaluate(window, "document.querySelector('[data-code-action=add-note]').click(); true")
+    wait_for(window, "!!document.querySelector('.markdown .code-editor')")
+
+    for cell_kind in ("python", "markdown"):
+        selector = f".{cell_kind} .code-editor"
+        assert evaluate(window, f"""(() => {{
+            const editor = document.querySelector('{selector}');
+            const initialHeight = editor.offsetHeight;
+            const fits = () => editor.scrollHeight <= editor.clientHeight + 1 &&
+                editor.scrollWidth <= editor.clientWidth + 1;
+            function edit(source) {{
+                editor.value = source;
+                editor.dispatchEvent(new Event('input', {{bubbles: true}}));
+            }}
+
+            edit('    example = 1\\n'.repeat(55));
+            const fitsManyLines = editor.offsetHeight > initialHeight && fits();
+            const longLine = 'long_source_value_'.repeat(130);
+            edit(longLine);
+            const fitsLongLine = editor.offsetHeight > initialHeight && fits() && editor.value === longLine;
+            edit('');
+            return fitsManyLines && fitsLongLine && editor.offsetHeight === initialHeight &&
+                fits() && getComputedStyle(editor).overflow === 'hidden';
+        }})()"""), f"{cell_kind} editor should expand, wrap, and shrink without an internal scrollbar"
 
 
 def test_code_lab_shows_a_reviewable_fix_without_running_it(workspace_window):
@@ -748,13 +934,14 @@ def test_code_lab_package_install_runs_in_background_and_reports_success(workspa
         "ok": True, "package": package, "output": "Successfully installed demo-package-1.0"
     })
     evaluate(window, "studioUI.navigate('code_lab'); true")
-    wait_for(window, "!!document.querySelector('#code-package-name')")
-    evaluate(window, "const input=document.querySelector('#code-package-name');input.value='demo-package';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-code-action=install-input-package]').click();true")
+    wait_for(window, "!!document.querySelector('[data-code-editor]')")
+    assert evaluate(window, "document.querySelector('.code-package-manager, #code-package-name') === null")
+    assert evaluate(window, "!document.querySelector('#content').innerText.includes('Add a Python package')")
+
+    evaluate(window, "studioUI.command('code_install_package', {package: 'demo-package'}); true")
     wait_for(window, "!window.appState.busy && window.appState.code_lab.installation?.status === 'installed'", timeout=30)
 
     assert installed == ["demo-package"]
-    assert evaluate(window, "document.querySelector('.code-install-status.success')?.textContent.includes('demo-package')")
-    assert evaluate(window, "document.querySelector('.code-install-log')?.textContent.includes('Successfully installed')")
 
 
 def test_code_lab_hides_the_removed_python_information_card(workspace_window):
@@ -1086,7 +1273,9 @@ def test_results_keep_exact_integer_class_labels_in_current_and_legacy_runs(work
     latest = store.add('Baseline classifier', payload, result.holdout_predictions)
     window.bridge.publish()
     evaluate(window, "studioUI.navigate('results');true")
-    wait_for(window, "!!document.querySelector('.run-predictions')")
+    wait_for(window, "state.experiment_count === 2 && !!document.querySelector('#saved-result-run')")
+    assert evaluate(window, """document.getElementById('saved-result-run').value === '' &&
+        !document.querySelector('.run-metrics, .run-classes, .run-evidence')""")
     for experiment in (latest, legacy):
         evaluate(window, f"""(() => {{
           const picker = document.getElementById('saved-result-run');
@@ -1290,3 +1479,280 @@ def test_column_encodings_are_configurable_in_training_and_workflow(workspace_wi
     })(); true""")
     wait_for(window, "state.flow.outputs['3']?.fitted_preparation?.text_features?.[0]?.terms===4 && !state.busy")
     assert controller.dataset.index == 0
+
+
+def test_validation_design_stays_in_model_lab_across_navigation(workspace_window):
+    window = workspace_window
+    evaluate(window, "document.querySelector('#navigation [data-page=models]').click(); true")
+    wait_for(window, "studioUI.page === 'models' && !!document.querySelector('.model-lab-block-heading [data-page=safety]')")
+
+    evaluate(window, "document.querySelector('.model-lab-block-heading [data-page=safety]').click(); true")
+    wait_for(window, "studioUI.page === 'safety' && !state.busy")
+    assert evaluate(window, """(() => {
+        const nav = document.querySelector('#navigation .nav-item.active');
+        const bar = [...document.querySelectorAll('.studio-module-bar [data-page]')];
+        return nav?.dataset.page === 'models'
+            && document.querySelector('#breadcrumb-current')?.textContent === 'Model Lab'
+            && JSON.stringify(bar.map(b => b.dataset.page)) === JSON.stringify(['models', 'safety', 'association', 'predictions'])
+            && bar.find(b => b.dataset.page === 'safety')?.getAttribute('aria-current') === 'page';
+    })()""")
+
+    evaluate(window, "document.querySelector('#navigation [data-page=data]').click(); true")
+    wait_for(window, "studioUI.page === 'data'")
+    evaluate(window, "document.querySelector('#navigation [data-page=results]').click(); true")
+    wait_for(window, "studioUI.page === 'results'")
+    assert evaluate(window, """(() => {
+        const bar = [...document.querySelectorAll('.studio-module-bar [data-page]')].map(b => b.dataset.page);
+        return document.querySelector('#navigation .nav-item.active')?.dataset.page === 'results'
+            && JSON.stringify(bar) === JSON.stringify(['results', 'history', 'reliability', 'model_diagnostics', 'reports']);
+    })()""")
+
+    evaluate(window, "document.querySelector('#navigation [data-page=models]').click(); true")
+    wait_for(window, "studioUI.page === 'models'")
+    assert evaluate(window, "!!document.querySelector('.studio-module-bar [data-page=safety]') && !!document.querySelector('.model-lab-block-heading [data-page=safety]')")
+
+
+def test_custom_holdout_metrics_pdf_export_and_saved_model_rerun(workspace_window, tmp_path, monkeypatch):
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtWidgets import QFileDialog
+    from sklearn.datasets import load_iris
+
+    window = workspace_window
+    controller = window.controller
+    iris = load_iris(as_frame=True).frame
+    controller.dataset = DatasetVersions(iris)
+    controller.refresh_data()
+    controller.target.setCurrentText("target")
+    window.bridge.publish()
+    wait_for(window, "state.dataset?.rows === 150 && state.target === 'target'")
+
+    evaluate(window, """studioUI.navigate('models');
+        document.querySelector('#minimal-algorithm').value='KNN';
+        document.querySelector('#minimal-algorithm').dispatchEvent(new Event('change',{bubbles:true}));
+        document.querySelector('[data-action=simple_train]').click(); true""")
+    wait_for(window, "!state.busy && !!state.model && studioUI.page === 'results'", timeout=30)
+    assert evaluate(window, "state.saved_models?.length === 1 && state.saved_models[0].active === true")
+
+    # Customize holdout metrics via the metric picker
+    evaluate(window, """(() => {
+        document.querySelector('.run-metric-picker > summary').click();
+        for (const cb of document.querySelectorAll('[data-holdout-metric]')) {
+            cb.checked = ['Accuracy', 'Macro F1'].includes(cb.dataset.holdoutMetric);
+        }
+        document.querySelector('[data-holdout-metric]').dispatchEvent(new Event('change', {bubbles:true}));
+    })(); true""")
+    wait_for(window, "document.querySelectorAll('.run-metrics tbody tr').length === 2")
+    assert evaluate(window, """(() => {
+        const names = [...document.querySelectorAll('.run-metrics tbody th')].map(el => el.textContent.trim());
+        return JSON.stringify(names) === JSON.stringify(['Accuracy', 'Macro F1'])
+            && JSON.stringify(state.preferences.holdout_metrics.classification) === JSON.stringify(['Accuracy', 'Macro F1']);
+    })()""")
+
+    # Export tabular PDF reflecting selected metrics
+    pdf_path = tmp_path / "knn-result.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(pdf_path), ""))
+    evaluate(window, "document.querySelector('[data-action=result_pdf_export]').click(); true")
+    wait_for(window, "document.querySelector('#toast')?.textContent.includes('PDF exported')")
+    assert pdf_path.is_file() and pdf_path.stat().st_size > 1000
+    pdf_doc = QPdfDocument()
+    pdf_doc.load(str(pdf_path))
+    assert pdf_doc.pageCount() >= 1
+    pdf_doc.close()
+
+    # Reset holdout metric selection back to all
+    evaluate(window, "document.querySelector('[data-holdout-preset=all]').click(); true")
+    wait_for(window, "document.querySelectorAll('.run-metrics tbody tr').length > 2")
+
+    # Simulate next session: clear active session model, load from saved models library, and predict
+    controller.result = None
+    controller.active_saved_model_id = None
+    window.bridge.publish()
+    wait_for(window, "state.model === null")
+
+    evaluate(window, "studioUI.navigate('predictions'); true")
+    wait_for(window, "!!document.querySelector('.saved-models-panel [data-load-saved-model]')")
+    evaluate(window, "document.querySelector('.saved-models-panel [data-load-saved-model]').click(); true")
+    wait_for(window, "!state.busy && !!state.model && state.saved_models[0].active === true")
+
+    evaluate(window, """(() => {
+        const values = ['5.1', '3.5', '1.4', '0.2'];
+        document.querySelectorAll('[data-single-feature]').forEach((input, idx) => { input.value = values[idx]; });
+        doAction('student_prediction_single');
+    })(); true""")
+    wait_for(window, "!!window.appState.predictions?.single?.table?.data?.length")
+
+
+def test_saved_result_history_persists_in_evaluation_results_and_history_tab(workspace_window, tmp_path, monkeypatch):
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtWidgets import QFileDialog
+    from sklearn.datasets import load_iris
+
+    window = workspace_window
+    controller = window.controller
+    iris = load_iris(as_frame=True).frame
+    controller.dataset = DatasetVersions(iris)
+    controller.refresh_data()
+    controller.target.setCurrentText("target")
+    window.bridge.publish()
+    wait_for(window, "state.dataset?.rows === 150 && state.target === 'target'")
+
+    evaluate(window, """studioUI.navigate('models');
+        document.querySelector('#minimal-algorithm').value='KNN';
+        document.querySelector('#minimal-algorithm').dispatchEvent(new Event('change',{bubbles:true}));
+        document.querySelector('[data-action=simple_train]').click(); true""")
+    wait_for(window, "!state.busy && !!state.model && studioUI.page === 'results'", timeout=30)
+    run_id = int(evaluate(window, "state.experiments[0].id"))
+
+    # Simulate next session without active in-memory session model
+    controller.result = None
+    controller.active_saved_model_id = None
+    window.bridge.publish()
+    wait_for(window, "state.model === null")
+    evaluate(window, """runResults.selection = ''; runResults.evidence = null;
+        studioUI.navigate('home');
+        document.querySelector('#navigation [data-page=results]').click(); true""")
+    wait_for(window, "studioUI.page === 'results' && !!document.querySelector('.saved-history-panel [data-open-result-run]')")
+
+    assert evaluate(window, """(() => {
+        const picker = document.getElementById('saved-result-run');
+        const overviewText = document.querySelector('.run-overview')?.textContent || '';
+        return picker?.value === ''
+            && !document.querySelector('.run-metrics, .run-classes, .run-evidence')
+            && !overviewText.includes('No result in this session')
+            && overviewText.includes('Saved result history')
+            && !!document.querySelector('.saved-history-panel [data-export-run-pdf]')
+            && !!document.querySelector('.saved-history-panel [data-load-saved-model]');
+    })()""")
+
+    # Direct PDF export from Saved Result History without opening run first
+    history_pdf = tmp_path / "history-run.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(history_pdf), ""))
+    evaluate(window, f"document.querySelector('.saved-history-panel [data-export-run-pdf=\"{run_id}\"]').click(); true")
+    wait_for(window, "document.querySelector('#toast')?.textContent.includes('PDF exported')")
+    assert history_pdf.is_file() and history_pdf.stat().st_size > 1000
+    pdf_doc = QPdfDocument()
+    pdf_doc.load(str(history_pdf))
+    assert pdf_doc.pageCount() >= 1
+    pdf_doc.close()
+
+    # Open dedicated Result history tab inside Evaluation bar
+    evaluate(window, "document.querySelector('.studio-module-bar [data-page=history]').click(); true")
+    wait_for(window, "studioUI.page === 'history' && !!document.querySelector('.saved-history-panel [data-open-result-run]')")
+    assert evaluate(window, """(() => {
+        const nav = document.querySelector('#navigation .nav-item.active');
+        const chipText = document.querySelector('.history-metric-list')?.textContent || '';
+        const headTh = document.querySelector('.saved-history-table thead th');
+        const bodyTh = document.querySelector('.saved-history-table tbody th');
+        return nav?.dataset.page === 'results'
+            && document.querySelector('.studio-module-bar [data-page=history]')?.getAttribute('aria-current') === 'page'
+            && !!document.querySelector('[data-experiment]')
+            && chipText.includes('%')
+            && getComputedStyle(headTh).position === 'sticky'
+            && getComputedStyle(bodyTh).position === 'static';
+    })()""")
+
+    # View saved run directly from Result history
+    evaluate(window, f"document.querySelector('[data-open-result-run=\"{run_id}\"]').click(); true")
+    wait_for(window, "studioUI.page === 'results' && !!document.querySelector('.run-metrics') && !!document.querySelector('.run-predictions')")
+    assert evaluate(window, "!!document.querySelector('.saved-history-drawer')")
+
+
+def test_fix_all_clears_multiple_quality_findings_in_one_undoable_step(workspace_window, tmp_path):
+    import numpy as np
+    from mlstudio.analyzer import analyze
+
+    window = workspace_window
+    rng = np.random.default_rng(7)
+    n = 150
+    dirty = pd.DataFrame({
+        "sepal_length": rng.normal(5.8, 0.7, n),
+        "sepal_width": rng.normal(3.0, 0.4, n),
+        "petal_length": np.exp(rng.normal(0.0, 1.35, n)),
+        "petal_width": rng.uniform(0.1, 2.5, n),
+        "note": [" ok " if i % 2 else "fine" for i in range(n)],
+        "species": ["Iris-setosa", "Iris-versicolor", "Iris-virginica"] * 50,
+    })
+    dirty.loc[0, "sepal_length"] = np.nan
+    dirty.loc[1, "sepal_width"] = np.nan
+    dirty.loc[2, "petal_width"] = np.nan
+    dirty.loc[5, "sepal_width"] = 45.0
+    dirty.loc[6, "sepal_length"] = 50.0
+    dirty = pd.concat([dirty, dirty.iloc[[10, 11, 12]]], ignore_index=True)
+
+    source = tmp_path / "dirty_iris.csv"
+    dirty.to_csv(source, index=False)
+    controller = window.controller
+    controller.source = str(source)
+    controller.dataset = DatasetVersions(dirty)
+    controller.target.setCurrentText("species")
+    controller.issues = analyze(dirty)
+    controller.refresh_data()
+    window.bridge.publish()
+
+    evaluate(window, "studioUI.navigate('preprocessing'); true")
+    wait_for(window, "!!document.querySelector('[data-prep-fix-all]:not(:disabled)') && state.issues.length >= 6")
+    titles_before = set(json.loads(evaluate(window, "JSON.stringify(state.issues.map(item => item.title))")))
+    assert {"Repeated rows", "Missing values", "Potential outliers", "Skewed numeric distribution", "Surrounding whitespace"} <= titles_before
+
+    evaluate(window, "document.querySelector('[data-prep-fix-all]').click(); true")
+    wait_for(window, "!state.busy && state.dataset.version === 1 && state.issues.length === 0", timeout=30)
+
+    assert evaluate(window, """(() => {
+        const heading = document.querySelector('.prep-findings .panel-head')?.textContent || '';
+        return heading.includes('0 open findings')
+            && document.querySelectorAll('.prep-finding-complete').length >= 3
+            && state.dataset.can_undo === true
+            && state.dataset.rows === 150;
+    })()""")
+    assert set(controller.dataset.current["species"].unique()) == {"Iris-setosa", "Iris-versicolor", "Iris-virginica"}
+
+    # Single Undo restores the dataset and all original findings cleanly
+    evaluate(window, "document.querySelector('.preprocessing-page [data-action=undo]').click(); true")
+    wait_for(window, "!state.busy && state.dataset.version === 0 && state.issues.length >= 6", timeout=30)
+    assert controller.dataset.current.shape[0] == 153
+
+
+def test_workflow_node_hover_remove_cross_deletes_node_and_supports_undo(workspace_window):
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+    from mlstudio.workflow import Graph
+
+    window = workspace_window
+    graph = Graph(
+        {
+            "1": {"type": "Dataset", "position": [120, 120], "params": {"source": "workspace"}},
+            "2": {"type": "Prepare training", "position": [320, 120]},
+        },
+        [["1", "2"]],
+    )
+    window.controller.canvas.restore(graph)
+    window.bridge.publish()
+    evaluate(window, "studioUI.navigate('workflow'); true")
+    wait_for(window, "document.querySelectorAll('[data-flow-node]').length === 2 && !state.busy")
+
+    assert evaluate(window, "getComputedStyle(document.querySelector('[data-flow-remove=\"2\"]')).opacity") == "0"
+    surface = window.view.focusProxy() or window.view
+    rect = json.loads(evaluate(window, "JSON.stringify(document.querySelector('[data-flow-node=\"2\"]').getBoundingClientRect())"))
+    center = QPoint(int(rect["left"] + rect["width"] / 2), int(rect["top"] + rect["height"] / 2))
+    QApplication.sendEvent(
+        surface,
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(center),
+            QPointF(surface.mapToGlobal(center)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+    wait_for(window, "Number(getComputedStyle(document.querySelector('[data-flow-remove=\"2\"]')).opacity) > 0.9")
+
+    btn_rect = json.loads(evaluate(window, "JSON.stringify(document.querySelector('[data-flow-remove=\"2\"]').getBoundingClientRect())"))
+    btn_center = QPoint(int(btn_rect["left"] + btn_rect["width"] / 2), int(btn_rect["top"] + btn_rect["height"] / 2))
+    QTest.mouseClick(surface, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, btn_center)
+    wait_for(window, "document.querySelectorAll('[data-flow-node]').length === 1 && !document.querySelector('[data-flow-edge]')")
+    assert evaluate(window, "!document.querySelector('.wf-inspector')")
+
+    evaluate(window, "document.querySelector('[data-flow-action=undo]').click(); true")
+    wait_for(window, "document.querySelectorAll('[data-flow-node]').length === 2 && document.querySelectorAll('[data-flow-edge]').length === 1")

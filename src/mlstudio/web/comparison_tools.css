@@ -4,20 +4,72 @@
 .model-algorithm-field{padding:14px 15px 2px;border:1px solid var(--border);border-radius:11px;background:var(--surface-soft)}
 .model-algorithm-field select{width:100%;min-height:41px}
 .model-algorithm-field .hint{margin:8px 0 10px}
-.model-compare-panel{margin:17px 0 6px;padding:15px;border:1px solid var(--border);border-radius:12px;background:var(--surface-soft)}
-.model-compare-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:11px}
-.model-compare-heading h3,.comparison-model-stack>h3,.model-report-block h3{font-size:13px;margin:0 0 5px;color:var(--ink)}
-.model-compare-heading p{font-size:11px;line-height:1.6;color:var(--muted);margin:0}
-.compare-method-grid.feature-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:none;overflow:visible;margin:12px 0}
-.model-compare-panel .feature-choices label{display:flex;align-items:center;gap:8px;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--ink);font-size:11px;line-height:1.35;cursor:pointer}
-.model-compare-panel .feature-choices label:has(input:checked){border-color:var(--purple);background:var(--purple-light);color:var(--accent);font-weight:650}
-.model-compare-panel .feature-choices input{accent-color:var(--accent);flex-shrink:0}
-.model-more-algorithms{margin:9px 0;border-top:1px solid var(--line);padding-top:9px}
-.model-more-algorithms>summary{font-size:11px;color:var(--accent);font-weight:650;cursor:pointer;padding:5px 0}
-.model-compare-panel>.hint{font-size:10px;line-height:1.6;margin:10px 0;color:var(--muted)}
-.model-compare-footer{display:grid;gap:8px}
-.model-compare-footer>span{font-size:10px;color:var(--muted)}
-.model-compare-button{width:100%;min-height:42px}
+.model-compare-panel {
+  container-type: inline-size;
+  display: grid;
+  gap: 12px;
+  padding: clamp(12px, 1.5vw, 20px);
+  background: var(--surface-soft);
+}
+.comparison-model-stack>h3,.model-report-block h3{font-size:13px;margin:0 0 5px;color:var(--ink)}
+.compare-method-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+@container (min-width: 360px) {
+  .compare-method-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 650px) {
+  .compare-method-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.compare-method-grid > label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 42px;
+  gap: 9px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.compare-method-grid > label:hover { border-color: var(--accent); }
+.compare-method-grid > label:has(input:checked) {
+  border-color: var(--purple);
+  background: var(--purple-light);
+  font-weight: 650;
+}
+.compare-method-grid input { margin: 0; flex: none; accent-color: var(--accent); }
+.model-more-algorithms > summary {
+  width: fit-content;
+  padding: 5px 0;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.model-more-algorithms > .compare-method-grid { margin-top: 8px; }
+.model-compare-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.model-compare-footer > p {
+  flex: 1 1 210px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-compare-button { width: auto; min-height: 38px; margin-inline-start: auto; }
 .model-comparison-results>.result-summary{margin:3px 0 17px}
 .model-comparison-table{min-width:680px}
 .model-comparison-table th,.model-comparison-table td{white-space:nowrap}
@@ -46,8 +98,7 @@
 .model-class-table tbody th,.model-confusion-table tbody th{color:var(--ink);font-weight:650}
 .model-results-hub-detail{margin-top:15px}
 .results-comparison-hub{margin-bottom:20px}
-@media(max-width:680px){.compare-method-grid.feature-choices{grid-template-columns:1fr}.comparison-model-scores{grid-template-columns:repeat(2,minmax(0,1fr))}.model-compare-panel{padding:12px}.model-compare-heading{align-items:flex-start}}
-html[data-theme="dark"] .model-compare-panel{background:var(--surface-soft)}
+@media(max-width:680px){.comparison-model-scores{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Results hub for a completed multi-algorithm run. */
 .decision-matrix-body{padding-top:16px}

@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from mlstudio.flow_engine import FlowEngine,CATALOG,LEARNERS
+from mlstudio.training import REGRESSION
 
 
 def data():
@@ -19,7 +20,10 @@ PARAMS={'Filter rows':{'column':'category','value':'A'},'Sample rows':{'rows':30
 
 @pytest.mark.parametrize('kind',list(PARAMS)+sorted(LEARNERS))
 def test_every_added_tool_computes_real_outputs_without_mutating_source(kind):
-    f=data();original=f.copy(deep=True)
+    f=data()
+    if kind in REGRESSION:
+        f['label'] = 2 + np.arange(len(f)) * .2
+    original=f.copy(deep=True)
     g={'nodes':{'1':{'type':'Dataset','position':[0,0],'params':{'source':'workspace'}},
         '2':{'type':kind,'position':[150,0],'params':PARAMS.get(kind,{})}},'edges':[['1','2']]}
     engine=FlowEngine();r=engine.run(g,f,'label','Decision Tree',None,'v0',strict_sources=True)['nodes']['2']

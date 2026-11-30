@@ -8,13 +8,12 @@ const moduleTitles = Object.fromEntries(studioModules.map(([id,,label]) => [id,l
 delete studentPages.home;
 delete studentPages.data;
 const evaluationTools = [
-  ['results','box','Results'], ['reliability','chart','Cross-validation'],
-  ['model_diagnostics','chart','Diagnostics'], ['safety','shield','Validation design'],
-  ['reports','report','Reports & exports']
+  ['results','box','Results'], ['history','history','Result history'], ['reliability','chart','Cross-validation'],
+  ['model_diagnostics','chart','Diagnostics'], ['reports','report','Reports & exports']
 ];
 const modelTools = [
-  ['models','brain','Train'], ['association','layers','Association rules'],
-  ['predictions','play','Saved models & predictions']
+  ['models','brain','Train'], ['safety','shield','Validation design'],
+  ['association','layers','Association rules'], ['predictions','play','Saved models & predictions']
 ];
 const studioDisclosures = new Set();
 
@@ -55,8 +54,11 @@ function renderStudioHome() {
   const routes = {project:'home', dataset:'home', model:'predictions', workflow:'workflow'};
   const recents = [['project','Projects'],['dataset','Datasets'],['workflow','Workflows'],['model','Saved models']];
   const dataset = state.dataset;
-  const tools = button('Import dataset','upload','import',false,state.busy) + button('Open project','folder','open',false,state.busy) +
-    (dataset ? button('Save project','download','save',false,state.busy) : '');
+  const tools = dataset
+    ? button('Remove dataset','trash','remove_dataset',false,state.busy) +
+      button('Open project','folder','open',false,state.busy) +
+      button('Save project','download','save',false,state.busy)
+    : '';
   const recentGroups = recents.filter(([kind]) => state.recent_files?.[kind]?.length);
   const recentFiles = recentGroups.map(([kind,label]) => `<section><h3>${label}</h3>${state.recent_files[kind].slice(0,5).map(file=>
       `<button type="button" class="text-link studio-recent-file" data-recent-kind="${kind}" data-recent-page="${routes[kind]}" data-recent-file="${esc(file.path)}" title="${esc(file.path)}" ${state.busy?'disabled':''}>${esc(file.name)}</button>`
@@ -94,7 +96,7 @@ function renderStudioData() {
   const fileActions = advancedImport + button('Export CSV','download','export_csv',false,state.busy) +
     button('Save project','folder','save',false,state.busy) +
     button('Remove dataset','trash','remove_dataset',false,state.busy);
-  const tools = button('Import dataset','upload','import',false,state.busy) +
+  const tools =
     studioDisclosure('data-actions','Dataset actions',`<div class="studio-file-actions">${fileActions}</div>`,'studio-file-menu') +
     '<button type="button" class="button primary" data-page="dataset_visuals" data-visuals-tab="charts">Explore charts</button>';
   const [,id,,label,description] = dataViews.find(([key]) => key===view.dataTab) || dataViews[0];
@@ -103,12 +105,32 @@ function renderStudioData() {
   const detail = renderWorkspaceTable(false);
   const body = view.dataTab==='schema' ? profilingTable(d) +
     studioDisclosure('data-column-detail','Inspect a single column',detail,'studio-profile-detail') : detail;
+  const viewHeading = id === 'rows' ? '' :
+    `\n       <header class="studio-data-view-heading"><h2 id="studio-data-view-title">${label}</h2><p>${description}</p></header>`;
+  const viewLabelAttr = id === 'rows' ? `aria-label="${label}"` : 'aria-labelledby="studio-data-view-title"';
   return title('Data',esc(d.name),tools) +
     `<div class="studio-module-bar studio-data-tabs"><div class="actions" role="group" aria-label="Dataset views">${tabs}</div></div>
-     <section id="studio-data-view" data-data-view="${id}" aria-labelledby="studio-data-view-title">
-       <header class="studio-data-view-heading"><h2 id="studio-data-view-title">${label}</h2><p>${description}</p></header>
+     <section id="studio-data-view" data-data-view="${id}" ${viewLabelAttr}>${viewHeading}
        ${body}
      </section>`;
+}
+
+let modelLabHoldoutRequest;
+
+function modelLabHoldout(design) {
+  const args = [state.dataset.revision_id, minimalModel.target, minimalModel.task === 'regression',
+    easy.testSize, design.protocol, design.column];
+  const key = JSON.stringify(args);
+  if (modelLabHoldoutRequest?.key !== key) {
+    const request = {key, result: null};
+    modelLabHoldoutRequest = request;
+    bridge.modelHoldoutPlan(...args, response => {
+      if (modelLabHoldoutRequest !== request) return;
+      request.result = JSON.parse(response);
+      if (view.page === 'models') render();
+    });
+  }
+  return modelLabHoldoutRequest.result;
 }
 
 function arrangeModelLab() {
@@ -133,14 +155,25 @@ function arrangeModelLab() {
   const result = layout.querySelector('.minimal-evaluation');
   const hasResult = Boolean(state.model || state.comparison.length);
   const design = savedValidationDesign();
-  const designLabel = design.protocol === 'random' && minimalModel.task === 'classification' ? 'Stratified holdout' : design.label;
+  const stratified = design.protocol === 'random' && minimalModel.task === 'classification';
+  const designLabel = stratified ? 'Stratified holdout' : design.label;
   const rowCount = state.dataset.rows;
-  const testRows = Math.ceil(rowCount * easy.testSize);
   const testLabel = design.protocol === 'random' ? 'Test split' :
     design.protocol === 'group' ? 'Test share of groups' : 'Test share of timestamps';
-  const splitSummary = inputProblem || missingAnswers ? '' : design.protocol === 'random'
-    ? `<span>Planned train <b>${num(rowCount-testRows)} rows</b></span><span>Test <b>${num(testRows)} rows</b></span>`
-    : '<span>Actual row counts appear in the results.</span>';
+  const canCheckSplit = minimalModel.target && !inputProblem && !missingAnswers;
+  const splitPlan = canCheckSplit ? modelLabHoldout(design) : null;
+  let splitSummary = '';
+  if (inputProblem || missingAnswers) splitSummary = '<span>Resolve the training setup issue to check the split.</span>';
+  else if (!minimalModel.target) splitSummary = '<span>Choose a target column to check the split.</span>';
+  else if (!splitPlan) splitSummary = '<span>Checking the split…</span>';
+  else if (splitPlan.error) splitSummary = `<span class="model-lab-split-note" data-split-error>${esc(splitPlan.error)}</span>`;
+  else {
+    splitSummary = `<span>Train <b>${num(splitPlan.train)} rows</b></span><span>Test <b>${num(splitPlan.test)} rows</b></span>`;
+    if (splitPlan.missing_test_classes) {
+      splitSummary += '<span class="model-lab-split-note">Some classes have no test rows. Try a different test share or add examples of rare classes.</span>';
+    } else if (stratified) splitSummary += '<span class="model-lab-split-note">Keeps class proportions similar in both sets.</span>';
+  }
+  if (splitPlan?.error) run.disabled = true;
   const dataset = content.querySelector(':scope > .page-title p');
   if (dataset) dataset.textContent = `${state.dataset.name} · ${num(rowCount)} rows · ${num(state.dataset.columns)} columns`;
 
@@ -149,7 +182,9 @@ function arrangeModelLab() {
   setup.querySelector('.panel-head').innerHTML = '<h2>Training setup</h2>';
   body.innerHTML = `<div class="model-lab-workbench">
     <section class="model-lab-block" aria-labelledby="model-lab-model-heading">
-      <h3 id="model-lab-model-heading">${icon('brain')}Model and inputs</h3>
+      <div class="model-lab-block-heading">
+        <h3 id="model-lab-model-heading">${icon('brain')}Model and inputs</h3>
+      </div>
       <div class="studio-model-fields"></div>
     </section>
     <section class="model-lab-block" aria-labelledby="model-lab-validation-heading">
@@ -159,7 +194,7 @@ function arrangeModelLab() {
       </div>
       <div class="model-lab-split">
         <div class="form-field"><label for="easy-test-size">${testLabel}</label></div>
-        <div class="easy-training-plan">
+        <div class="easy-training-plan" role="status">
           <strong>${esc(designLabel)}</strong>
           ${design.column ? `<span>${esc(design.column)}</span>` : ''}
           ${splitSummary}
@@ -181,6 +216,11 @@ function arrangeModelLab() {
   body.querySelector('.studio-model-fields').after(inputs);
   const taskLabels = {classification:'Classification · category',regression:'Regression · number',clustering:'Clustering · groups'};
   for (const option of body.querySelector('#minimal-task').options) option.textContent = taskLabels[option.value] ?? option.textContent;
+  if (minimalModel.task === 'classification') {
+    fields[2].insertAdjacentHTML('beforeend','<small class="model-lab-target-hint">For Linear Regression, choose Regression under Task.</small>');
+  } else if (minimalChosenAlgorithm() === 'Polynomial Regression') {
+    fields[2].insertAdjacentHTML('beforeend','<small class="model-lab-target-hint">Fits quadratic terms and interactions between inputs.</small>');
+  }
   const target = body.querySelector('#minimal-target');
   target.options[0].textContent = 'Choose a column';
   target.setAttribute('aria-describedby','studio-prediction-target-hint');
@@ -202,17 +242,23 @@ function arrangeModelLab() {
     if (label) input.labels[0].textContent = label;
   }
   const searchLabel = modelSearch.closest('label');
-  searchLabel.setAttribute('for',modelSearch.id);
-  searchLabel.classList.add('form-field');
+  const searchField = document.createElement('div');
+  searchField.className = 'form-field';
+  const searchTitle = document.createElement('label');
+  searchTitle.setAttribute('for', modelSearch.id);
+  searchTitle.textContent = 'Parameter search';
   if (modelSearch.disabled) modelSearch.value = '';
-  parameterFields.append(searchLabel);
+  searchField.append(searchTitle, modelSearch);
+  searchLabel?.replaceWith(searchField);
+  parameterFields.append(searchField);
 
   const status = body.querySelector('.model-lab-run-status');
   if (inputProblem) {
-    status.append(inputProblem);
     if (rowCount > state.training_limits.max_rows) {
-      status.insertAdjacentHTML('beforeend','<button type="button" class="text-link" data-model-filter-rows>Filter rows in Preprocessing</button>');
+      inputProblem.classList.add('model-lab-warning-row');
+      inputProblem.insertAdjacentHTML('beforeend','<button type="button" class="text-link" data-model-filter-rows>Filter rows in Preprocessing</button>');
     }
+    status.append(inputProblem);
   }
   if (missingAnswers) status.append(missingAnswers);
   if (!inputProblem && !missingAnswers && !minimalModel.target) status.textContent = 'Choose a column to predict to start training.';
@@ -221,11 +267,12 @@ function arrangeModelLab() {
 
   if (compare) {
     result.insertAdjacentHTML('beforebegin',studioDisclosure('compare',
-      `<span class="model-lab-compare-label">${icon('layers')}<span><strong>Compare algorithms</strong><small>Choose 2–6 algorithms for the same split</small></span></span>`,
+      `<span class="model-lab-compare-label">${icon('layers')}<span><strong>Compare algorithms</strong><small>Choose 2–6 algorithms</small></span></span>
+       <span class="tag purple model-compare-count" aria-live="polite" data-compare-selected-count></span>`,
       '', 'model-lab-compare'));
     const disclosure = result.previousElementSibling;
     disclosure.append(compare);
-    compare.querySelector('.model-compare-heading > div')?.remove();
+    refreshCompareSelection();
   }
   if (hasResult) {
     result.id = 'studio-model-results';

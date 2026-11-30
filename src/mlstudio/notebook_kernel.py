@@ -204,10 +204,10 @@ def _pip_install_suggestion(source, error):
             r"[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9_,.-]+\])?(?:[<>=!~]{1,2}[A-Za-z0-9.*+_-]+)?",
             argument,
         ):
-            return {"suggestion": "Use a dedicated cell containing `!pip install package` or `%pip install package`, or install it from the Add a Python package panel. Keep one plain package name in the cell; restart the kernel if it was already running."}
+            return {"suggestion": "Use a dedicated cell containing `!pip install package` or `%pip install package`. Keep one plain package name in the cell; restart the kernel if it was already running."}
         requirements.append(argument)
     if skip_next or not requirements:
-        return {"suggestion": "Use a dedicated cell containing `!pip install package` or `%pip install package`, or install it from the Add a Python package panel. Keep one plain package name in the cell; restart the kernel if it was already running."}
+        return {"suggestion": "Use a dedicated cell containing `!pip install package` or `%pip install package`. Keep one plain package name in the cell; restart the kernel if it was already running."}
 
     package_names = [re.split(r"[\[<>=!~]", requirement, maxsplit=1)[0] for requirement in requirements]
     normalized = [re.sub(r"[-_.]+", "-", name).lower() for name in package_names]
@@ -236,7 +236,7 @@ def _pip_install_suggestion(source, error):
         next_step = "This packaged app cannot add Python packages at runtime. The package must be added to the pinned dependencies and portable build, then the app must be rebuilt."
     else:
         install_command = subprocess.list2cmdline([sys.executable, "-m", "pip", "install", *requirements])
-        next_step = f"Use a dedicated Code Lab cell with `!pip install {package_names[0]}` or install it from the Add a Python package panel. Then restart the Code Lab kernel. For a PowerShell command, use: {install_command}."
+        next_step = f"use a dedicated Code Lab cell with `!pip install {package_names[0]}` and restart the Code Lab kernel. For a PowerShell command, use: {install_command}."
     result = {
         "suggestion": f"`pip install` is a terminal command, not Python code. To add {', '.join(f'`{name}`' for name in package_names)}, {next_step}"
     }

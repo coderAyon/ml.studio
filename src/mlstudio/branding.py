@@ -71,7 +71,7 @@ def set_windows_window_identity(hwnd: int) -> bool:
         properties = [
             (key(5), APP_USER_MODEL_ID),
             (key(2), command),
-            (key(4), "ML Studio"),
+            (key(4), "Machine Learning Studio"),
             (key(3), icon_resource),
         ]
         iid = guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")

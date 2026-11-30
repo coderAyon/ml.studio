@@ -62,7 +62,7 @@ def test_all_registered_models_can_be_reopened(tmp_path):
     from mlstudio.model_io import save_model,load_model
     for algorithm in ALGORITHMS:
         f=fixture()
-        if algorithm in REGRESSION:f['target']=np.arange(80)*.2+np.sin(np.arange(80))
+        if algorithm in REGRESSION:f['target']=2+np.arange(80)*.2+np.sin(np.arange(80))
         r=train(f,'target',algorithm);path=tmp_path/'model.mlmodel';save_model(path,r)
         restored=load_model(path)
         np.testing.assert_equal(predict(r,f.drop(columns='target')),predict(restored,f.drop(columns='target')),err_msg=algorithm)

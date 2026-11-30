@@ -95,6 +95,13 @@ def _validate_record(metrics, meta, pipeline=None):
             or type(model) is not ALGORITHMS[algorithm]
             or not hasattr(pipeline, 'predict')):
         raise ValueError('Recorded input schema or algorithm differs from the fitted pipeline.')
+    polynomial = pipeline.named_steps.get('polynomial')
+    if algorithm == 'Polynomial Regression':
+        from sklearn.preprocessing import PolynomialFeatures
+        if type(polynomial) is not PolynomialFeatures or polynomial.degree != 2 or polynomial.include_bias:
+            raise ValueError('The saved polynomial model must contain the fitted quadratic feature step.')
+    elif polynomial is not None:
+        raise ValueError('The recorded algorithm does not match the polynomial feature step.')
     from sklearn.exceptions import NotFittedError
     try:
         _check_fitted_components(pipeline)
@@ -135,6 +142,19 @@ TRUSTED={'mlstudio.training_prep.FoldIQRCapper','mlstudio.training_prep.BoundedF
 TRUSTED.update({'sklearn.feature_selection._univariate_selection.chi2',
                 'sklearn.feature_selection._mutual_info.mutual_info_classif',
                 'sklearn.feature_selection._mutual_info.mutual_info_regression'})
+
+_TRUSTED_MODEL_TYPES = {
+    'Neural Network': {'sklearn.neural_network._stochastic_optimizers.AdamOptimizer'},
+    'Neural Network Regressor': {'sklearn.neural_network._stochastic_optimizers.AdamOptimizer'},
+    'Gaussian Process Regressor': {
+        'sklearn.gaussian_process.kernels.ConstantKernel',
+        'sklearn.gaussian_process.kernels.Product',
+        'sklearn.gaussian_process.kernels.RBF',
+    },
+    'Histogram Gradient Boosting Regressor': {
+        'sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor',
+    },
+}
 
 
 def save_model(path,result):
@@ -177,9 +197,7 @@ def load_model(path):
         with zipfile.ZipFile(io.BytesIO(data)) as inner:
             if sum(i.file_size for i in inner.infolist())>500_000_000:raise ValueError('Expanded pipeline exceeds the memory limit.')
         unknown=set(sio.get_untrusted_types(data=data))
-        trusted = TRUSTED
-        if m['metadata']['algorithm'] in {'Neural Network', 'Neural Network Regressor'}:
-            trusted = trusted | {'sklearn.neural_network._stochastic_optimizers.AdamOptimizer'}
+        trusted = TRUSTED | _TRUSTED_MODEL_TYPES.get(m['metadata']['algorithm'], set())
         if unknown-trusted:raise ValueError('Unsupported model types: '+', '.join(sorted(unknown-trusted)))
         pipeline=sio.loads(data,trusted=list(trusted))
         _validate_record(m['metrics'], m['metadata'], pipeline)

@@ -142,19 +142,62 @@ document.addEventListener('click', event => {
 const modelLabBaseRender=renderModels;
 renderModels=function(){const regression=new Set(state.regression_algorithms||[]);for(const name of regression)minimalRegression.add(name);const template=document.createElement('template');template.innerHTML=modelLabBaseRender();if(!state.dataset||minimalModel.task==='clustering')return template.innerHTML;
  const algorithmField=template.content.querySelector('#minimal-algorithm')?.closest('.form-field'),targetField=template.content.querySelector('#minimal-target')?.closest('.form-field'),advanced=template.content.querySelector('#minimal-advanced'),primary=template.content.querySelector('.minimal-primary-action');
- if(algorithmField){algorithmField.classList.add('model-algorithm-field');const label=algorithmField.querySelector('label');if(label)label.textContent='Algorithm to train';const select=algorithmField.querySelector('select');if(select){const chosen=minimalModel.algorithm;select.innerHTML=`<option value="auto" ${chosen==='auto'?'selected':''}>Recommended · ${esc(minimalModel.task==='regression'?'Ridge':'Logistic Regression')}</option>${minimalAlgorithms(minimalModel.task).map(name=>`<option value="${esc(name)}" ${chosen===name?'selected':''}>${esc(name)}</option>`).join('')}`;}if(targetField)targetField.after(algorithmField);algorithmField.insertAdjacentHTML('beforeend','<p class="hint">Choose KNN, Random Forest, or another available method. Preparation is fitted on training rows only.</p>');}
+ if(algorithmField){algorithmField.classList.add('model-algorithm-field');const label=algorithmField.querySelector('label');if(label)label.textContent='Algorithm to train';const select=algorithmField.querySelector('select');if(select){const chosen=minimalModel.algorithm;select.innerHTML=`<option value="auto" ${chosen==='auto'?'selected':''}>Recommended · ${esc(minimalStartingAlgorithm())}</option>${minimalAlgorithms(minimalModel.task).map(name=>`<option value="${esc(name)}" ${chosen===name?'selected':''}>${esc(name)}</option>`).join('')}`;}if(targetField)targetField.after(algorithmField);algorithmField.insertAdjacentHTML('beforeend','<p class="hint">Choose KNN, Random Forest, or another available method. Preparation is fitted on training rows only.</p>');}
  if (primary) primary.insertAdjacentHTML('beforebegin', modelInputSummary());
  if (modelInputSelection().problem) {
    const train = template.content.querySelector('[data-action="simple_train"]');
    if (train) train.disabled = true;
  }
  if(advanced){const summary=advanced.querySelector(':scope > summary');if(summary)summary.textContent='Validation protocol & model settings';}
- const compare=template.content.querySelector('[data-action="simple_compare"]'),oldDetails=compare?.closest('details'),choices=oldDetails?.querySelector('.feature-choices'),oldHint=oldDetails?.querySelector('.hint');
- if(compare&&oldDetails&&choices){const methods=minimalAlgorithms(minimalModel.task),labels=Array.from(choices.querySelectorAll('label')),byName=new Map(labels.map(label=>[label.querySelector('[data-compare-method]')?.dataset.compareMethod,label])),featured=minimalModel.task==='regression'?['Ridge','Linear Regression','Random Forest Regressor','Decision Tree Regressor','KNN Regressor','SVR']:['Logistic Regression','Random Forest','Decision Tree','KNN','SVM','Naive Bayes'],primaryLabels=featured.filter(name=>methods.includes(name)).map(name=>byName.get(name)).filter(Boolean),extraLabels=labels.filter(label=>!primaryLabels.includes(label)),selectedCount=choices.querySelectorAll('[data-compare-method]:checked').length;const panel=document.createElement('section');panel.className='model-compare-panel';panel.innerHTML='<div class="model-compare-heading"><div><h3>Compare algorithms</h3><p>Run selected methods on the same split and compare their holdout scores.</p></div><span class="tag purple" data-compare-selected-count></span></div><div class="compare-method-grid" data-compare-featured></div><details class="model-more-algorithms"><summary>More algorithms</summary><div class="compare-method-grid" data-compare-extra></div></details><p class="hint">Choose 2–6 methods. Each comparison uses its default settings; the single-model tuning controls apply to Train.</p><div class="model-compare-footer"><span data-compare-selection-help></span></div>';const featuredHost=panel.querySelector('[data-compare-featured]');primaryLabels.forEach(label=>featuredHost.append(label));if(extraLabels.length){panel.querySelector('.model-more-algorithms summary').textContent=`More algorithms (${extraLabels.length})`;extraLabels.forEach(label=>panel.querySelector('[data-compare-extra]').append(label));}else panel.querySelector('.model-more-algorithms').remove();panel.querySelector('[data-compare-selected-count]').textContent=`${selectedCount} selected`;panel.querySelector('[data-compare-selection-help]').textContent=selectedCount>=2?`${selectedCount} methods will use the same holdout rows.`:'Select at least two methods to compare.';compare.textContent=selectedCount>=2?`Compare ${selectedCount} algorithms`:'Select 2 or more algorithms';compare.classList.add('model-compare-button');compare.disabled=state.busy||!minimalModel.target||!!modelInputSelection().problem||selectedCount<2;panel.querySelector('.model-compare-footer').append(compare);oldDetails.replaceWith(panel);if(oldHint)oldHint.remove();}
+ const compare = template.content.querySelector('[data-action="simple_compare"]');
+ const oldDetails = compare?.closest('details');
+ const choices = oldDetails?.querySelector('.feature-choices');
+ if (choices) {
+   const labels = [...choices.querySelectorAll('label')];
+   const byName = new Map(labels.map(label => [label.querySelector('[data-compare-method]').dataset.compareMethod, label]));
+   const featured = minimalModel.task === 'regression'
+     ? ['Linear Regression','Polynomial Regression','Ridge','Random Forest Regressor','Decision Tree Regressor','SVR']
+     : ['Logistic Regression','Random Forest','Decision Tree','KNN','SVM','Naive Bayes'];
+   const common = featured.map(name => byName.get(name)).filter(Boolean);
+   const extra = labels.filter(label => !common.includes(label));
+   const panel = document.createElement('div');
+   panel.className = 'model-compare-panel';
+   panel.innerHTML = `
+     <div class="compare-method-grid" role="group" aria-label="Common algorithms" data-compare-featured></div>
+     ${extra.length ? `<details class="model-more-algorithms">
+       <summary>More algorithms (${extra.length})</summary>
+       <div class="compare-method-grid" role="group" aria-label="Additional algorithms" data-compare-extra></div>
+     </details>` : ''}
+     <div class="model-compare-footer"><p id="model-compare-status" role="status" data-compare-selection-help></p></div>`;
+   panel.querySelector('[data-compare-featured]').append(...common);
+   panel.querySelector('[data-compare-extra]')?.append(...extra);
+   compare.classList.add('model-compare-button', 'primary');
+   compare.setAttribute('aria-describedby', 'model-compare-status');
+   panel.querySelector('.model-compare-footer').append(compare);
+   oldDetails.replaceWith(panel);
+ }
  if(primary&&advanced){const protocol=advanced.querySelector('.help-body');if(protocol&&!protocol.textContent.includes('same holdout'))protocol.insertAdjacentHTML('afterbegin','<p class="hint">Classification shows accuracy, precision, recall and F1. Regression shows MAE, MSE, RMSE and R².</p>');}
  return template.innerHTML;};
 
-function refreshCompareSelection(){const checks=Array.from(document.querySelectorAll('[data-compare-method]')),selected=checks.filter(input=>input.checked),badge=document.querySelector('[data-compare-selected-count]'),help=document.querySelector('[data-compare-selection-help]'),button=document.querySelector('[data-action="simple_compare"]');if(badge)badge.textContent=`${selected.length} selected`;if(help)help.textContent=selected.length>=2?`${selected.length} methods will use the same holdout rows.`:'Select at least two methods to compare.';if(button){button.textContent=selected.length>=2?`Compare ${selected.length} algorithms`:'Select 2 or more algorithms';button.disabled=state.busy||!minimalModel.target||!!modelInputSelection().problem||state.dataset.fields.some(f=>f.name===minimalModel.target && f.missing)||selected.length<2;}}
+function refreshCompareSelection() {
+  const panel = content.querySelector('.model-lab-compare');
+  if (!panel) return;
+  const selected = panel.querySelectorAll('[data-compare-method]:checked').length;
+  const badge = panel.querySelector('[data-compare-selected-count]');
+  const help = panel.querySelector('[data-compare-selection-help]');
+  const button = panel.querySelector('[data-action="simple_compare"]');
+  const target = state.dataset.fields.find(field => field.name === minimalModel.target);
+  let blocked = '';
+  if (state.busy) blocked = 'Wait for the current operation to finish.';
+  else if (!target) blocked = 'Choose a target column above to enable comparison.';
+  else if (target.missing || modelInputSelection().problem || content.querySelector('.model-lab-split [data-split-error]')) {
+    blocked = 'Review the issue in Training setup before comparing.';
+  } else if (selected < 2) blocked = 'Select at least two algorithms.';
+  badge.textContent = `${selected} selected`;
+  help.textContent = blocked || 'Uses default model settings and one shared test split.';
+  button.textContent = selected >= 2 ? `Compare ${selected} algorithms` : 'Compare algorithms';
+  button.disabled = Boolean(blocked);
+}
 document.addEventListener('change',event=>{if(!event.target.hasAttribute('data-compare-method'))return;const checked=Array.from(document.querySelectorAll('[data-compare-method]:checked'));if(checked.length>6){event.target.checked=false;toast('Compare up to 6 algorithms at a time.','error');}auditUI.compare=Array.from(document.querySelectorAll('[data-compare-method]:checked')).map(input=>input.dataset.compareMethod);refreshCompareSelection();});
 const completeResultsHub=renderResultsHub;
 const comparisonResultSelection={algorithm:''};
@@ -162,7 +205,6 @@ function comparisonDecisionMatrix(){const rows=state.comparison||[];if(!rows.len
 renderResultsHub=function(){const template=document.createElement('template');template.innerHTML=completeResultsHub();if(state.model){const firstPanel=template.content.querySelector('.panel');const body=firstPanel?.querySelector('.panel-body');if(body)body.insertAdjacentHTML('beforeend',`<details class="help-details model-results-hub-detail" open><summary>Complete holdout results</summary>${resultView(state.model)}</details>`);}if(state.comparison?.length){const section=document.createElement('template');section.innerHTML=comparisonDecisionMatrix();const resultMore=template.content.querySelector('.results-more');const grid=template.content.querySelector('.minimal-results-grid');if(resultMore)resultMore.before(section.content);else if(grid)grid.before(section.content);else template.content.append(section.content);}return template.innerHTML;};
 window.studioPages.results=renderResultsHub;
 document.addEventListener('click',event=>{const select=event.target.closest('[data-comparison-result]');if(!select)return;comparisonResultSelection.algorithm=select.dataset.comparisonResult;render();});
-document.addEventListener('change',event=>{if(['minimal-task','minimal-target','minimal-algorithm'].includes(event.target.id))setTimeout(refreshCompareSelection,0);});
 minimalLastModel=function(){
  const model=state.model;if(!model)return '';
  const {metrics,metadata}=model,regression=metrics.RMSE!==undefined;

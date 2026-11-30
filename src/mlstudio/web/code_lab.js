@@ -1,7 +1,6 @@
 // A compact, local Python notebook surface. Cell code is only sent to Python on Run.
 const codeLabDrafts = new Map();
 let codeLabActiveCell = null;
-let codeLabPackageDraft = '';
 let codeLabProjectNameDraft = '';
 let codeLabProjectTaskDraft = 'classification';
 let codeLabProjectTargetDraft = '';
@@ -29,22 +28,6 @@ function codeLabOutput(output, cellId) {
     return `<figure class="code-figure"><img src="data:image/png;base64,${output.data}" alt="${esc(output.alt || 'Python plot')}"><figcaption>${esc(output.alt || 'Python plot')}</figcaption></figure>`;
   }
   return `<pre class="code-result">${esc(output.text || '')}</pre>`;
-}
-
-function codeLabPackageManager() {
-  const install = state.code_lab?.installation;
-  let status = '';
-  if (install?.status === 'installing') {
-    status = `<p class="code-install-status" role="status">Installing <b>${esc(install.package)}</b> into this ML Studio Python environment. This can take a few minutes.</p>`;
-  } else if (install?.status === 'installed') {
-    status = `<p class="code-install-status success" role="status"><b>${esc(install.package)}</b> is installed.${install.needs_restart ? ' Restart the Code Lab kernel to load it. Restarting clears notebook variables and outputs.' : ' It will be available the next time the kernel starts.'}</p>${install.needs_restart ? `<button class="button small" data-code-action="restart">Restart kernel and load package</button>` : ''}`;
-  } else if (install?.status === 'failed' || install?.status === 'cancelled') {
-    status = `<p class="code-install-status error" role="status">${install.status === 'cancelled' ? 'Installation cancelled.' : `Could not install ${esc(install.package)}.`} You can review the pip output below.</p>`;
-  }
-  const body = state.code_lab?.can_install_packages
-    ? `<label class="code-package-field">Python package name<input id="code-package-name" type="text" value="${esc(codeLabPackageDraft)}" placeholder="e.g. xgboost" autocomplete="off" spellcheck="false" ${state.busy ? 'disabled' : ''}></label><button class="button small primary" data-code-action="install-input-package" ${state.busy ? 'disabled' : ''}>${install?.status === 'installing' ? 'Installing…' : 'Install package'}</button><p class="hint">Enter one plain package name, such as <code>xgboost</code>. You can also run <code>!pip install xgboost</code> or <code>%pip install xgboost</code> in a Python cell. Internet may be needed; restart the kernel if it was running.</p>${status}${install?.output ? `<details class="code-install-log"><summary>Package installer output</summary><pre>${esc(install.output)}</pre></details>` : ''}`
-    : `<p class="hint">This packaged build cannot add Python packages at runtime. The package must be added to the pinned dependencies and included in a new build.</p>`;
-  return `<details class="code-package-manager" ${install ? 'open' : ''}><summary>＋ Add a Python package <span>Install into this workspace</span></summary><div class="code-package-body">${body}</div></details>`;
 }
 
 function codeLabCommandGuide() {
@@ -118,7 +101,7 @@ function renderCodeLab(extraPanel = "") {
   }).join('');
   const files = studioDisclosure('notebook-files', icon('folder')+'Notebook files',
     `<div class="studio-file-actions">${notebookActions}</div>`, 'studio-file-menu');
-  return title('Code Lab', 'Run Python cells in a shared local kernel.', files) + importedFileCard + extraPanel + codeLabPackageManager() + tools + `<div class="code-notebook">${body || '<div class="panel">Add a Python cell to begin.</div>'}</div>`;
+  return title('Code Lab', 'Run Python cells in a shared local kernel.', files) + importedFileCard + extraPanel + tools + `<div class="code-notebook">${body || '<div class="panel">Add a Python cell to begin.</div>'}</div>`;
 }
 
 const notebookTools = {
@@ -148,7 +131,6 @@ function codeLabCellsForSave() {
 }
 
 document.addEventListener('input', event => {
-  if (event.target.id === 'code-package-name') codeLabPackageDraft = event.target.value;
   if (event.target.id === 'code-project-name') codeLabProjectNameDraft = event.target.value;
   const editor = event.target.closest('[data-code-editor]');
   if (editor) {
@@ -197,13 +179,6 @@ document.addEventListener('click', event => {
   if (action === 'move-down') return cmd('code_move_cell', { id, direction: 'down' });
   if (action === 'run') return cmd('code_run_cell', { id, source: codeLabDrafts.get(id) ?? '' });
   if (action === 'install-package') return cmd('code_install_package', { package: button.dataset.package });
-  if (action === 'install-input-package') {
-    const input = document.querySelector('#code-package-name');
-    const packageName = input?.value.trim() || '';
-    if (!packageName) return toast('Enter a Python package name first.', 'error');
-    codeLabPackageDraft = packageName;
-    return cmd('code_install_package', { package: packageName });
-  }
   if (action === 'apply-suggestion') {
     const cell = (state.code_lab?.cells || []).find(item => item.id === id && item.type === 'code');
     const suggestion = cell?.outputs?.find(item => item.kind === 'error' && item.corrected_source);
