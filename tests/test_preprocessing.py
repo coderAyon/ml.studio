@@ -248,3 +248,73 @@ def test_row_randomization_is_seeded_and_feature_removal_is_explicit():
         apply_operation(frame, 'Remove sparse feature', 'id', json.dumps({'minimum_missing_fraction': .5}))
     with pytest.raises(ValueError, match='not constant'):
         apply_operation(frame, 'Remove constant feature', 'id', '{}')
+
+
+def test_smart_clean_handles_mixed_numeric_text_case_duplicates_and_missing():
+    from mlstudio.data import DatasetVersions
+    from mlstudio.preprocessing import preview_smart_clean
+    from mlstudio.quality_rules import inspect_smart_clean
+
+    dirty = pd.DataFrame({
+        'name': [' rahim ', 'KARIM', 'ayesha', 'RAHIM', None],
+        'city': pd.Categorical(['dhaka', 'Dhaka', 'sylhet', 'DHAKA', '  dhaka  ']),
+        'age': [25, '30 yrs', 'abc', '25', 'N/A'],
+        'salary': ['$1,200', '2,000', None, '1200', 'unknown'],
+        'joined': ['2025-01-01', '2025-01-02', '2025-01-03', '2025-01-01', '2025-01-05'],
+    })
+    detected = inspect_smart_clean(dirty)
+    assert {item['column'] for item in detected['mixed_numeric']} == {'age', 'salary'}
+    assert {item['column'] for item in detected['text_case']} == {'name', 'city'}
+
+    original = dirty.copy(deep=True)
+    preview = preview_smart_clean(dirty, {
+        'mixed_numeric_mode': 'extract',
+        'text_case': 'title',
+        'clear_missing_tokens': True,
+        'remove_duplicates': True,
+        'fill_numeric': 'median',
+        'fill_category': 'most_frequent',
+    })
+    json.dumps(preview, allow_nan=False)
+    pd.testing.assert_frame_equal(dirty, original)
+
+    s = preview['summary']
+    assert s['before_rows'] == 5
+    assert s['after_rows'] == 4
+    assert s['removed_rows'] == 1
+    assert s['after_missing'] == 0
+    assert s['after_duplicates'] == 0
+    assert preview['diff']['removed_positions'] == [4]
+    assert 'age' in preview['diff']['after_changed'].get('2', [])
+    assert 'salary' in preview['diff']['before_changed'].get('1', [])
+
+    versions = DatasetVersions(dirty)
+    versions.apply(Transformation(**preview['operations'][0]))
+    cleaned = versions.current
+    assert cleaned['name'].tolist() == ['Rahim', 'Karim', 'Ayesha', 'Ayesha']
+    assert cleaned['city'].tolist() == ['Dhaka', 'Dhaka', 'Sylhet', 'Dhaka']
+    assert cleaned['age'].tolist() == [25.0, 30.0, 27.5, 27.5]
+    assert cleaned['salary'].tolist() == [1200.0, 2000.0, 1600.0, 1600.0]
+    assert cleaned['joined'].tolist() == ['2025-01-01', '2025-01-02', '2025-01-03', '2025-01-05']
+
+    # Coerce mode keeps only strict/currency numbers and leaves "30 yrs" as Missing -> filled with median 25.0
+    strict = preview_smart_clean(dirty, {'mixed_numeric_mode': 'coerce', 'remove_duplicates': False, 'fill_numeric': 'median'})
+    cleaned_strict = Transformation(**strict['operations'][0]).preview(dirty)
+    assert cleaned_strict['age'].tolist() == [25.0, 25.0, 25.0, 25.0, 25.0]
+
+
+def test_standardize_text_case_supports_stray_numbers_and_all_cases():
+    frame = pd.DataFrame({'name': ['rahim', '123', 'AYESHA', '?', ' karim  '], 'score': [10, 20, 30, 40, 50]})
+    out = Transformation(
+        'Standardize text case',
+        ['name'],
+        json.dumps({'case': 'title', 'trim': True, 'clear_missing_tokens': True, 'clear_numbers': True}),
+    ).preview(frame)
+    assert out['name'].iloc[0] == 'Rahim'
+    assert pd.isna(out['name'].iloc[1])
+    assert out['name'].iloc[2] == 'Ayesha'
+    assert pd.isna(out['name'].iloc[3])
+    assert out['name'].iloc[4] == 'Karim'
+
+    upper = Transformation('Standardize text case', ['name'], json.dumps({'case': 'upper'})).preview(frame)
+    assert upper['name'].iloc[0] == 'RAHIM'

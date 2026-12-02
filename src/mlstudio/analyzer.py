@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass, field
 import pandas as pd
 from .jobs import checkpoint
 import numpy as np
-from .quality_rules import label_masks
+from .quality_rules import is_date_like_series, label_masks
 
 
 @dataclass
@@ -65,8 +65,9 @@ def analyze(frame: pd.DataFrame) -> list[Issue]:
             whitespace = masks['whitespace']
             invalid = masks['mixed_numeric']
             numeric_fraction = 1 - int(invalid.sum()) / len(strings) if len(strings) else 0
-            if .8 <= numeric_fraction < 1:
-                add("Possibly mixed numeric values", "Medium", "Potential Issue", [column], invalid.sum(), "At least 80% but not all labels parse as numbers; count is nonnumeric rows", "Some entries differ from the dominant numeric format.", "Review nonnumeric entries and decimal settings before confirming a type conversion.", "These values may be valid categorical labels.", strings.iloc[np.flatnonzero(invalid)[:8]].tolist())
+            valid_count = int((~invalid).sum())
+            if ((.8 <= numeric_fraction < 1) or (.5 <= numeric_fraction < 1 and valid_count >= 2)) and not is_date_like_series(s):
+                add("Possibly mixed numeric values", "Medium", "Potential Issue", [column], invalid.sum(), "Mixed numbers and nonnumeric text labels; count is nonnumeric rows", "Some entries differ from the dominant numeric format.", "Review nonnumeric entries or use Clean mixed numeric before confirming a numeric conversion.", "These values may be valid categorical labels.", strings.iloc[np.flatnonzero(invalid)[:8]].tolist())
             if whitespace.any():
                 add("Surrounding whitespace", "Low", "Confirmed Issue", [column], whitespace.sum(), "Compare stripped labels", "Whitespace can split equivalent labels.", "Preview trimming whitespace.", "Whitespace can occasionally be meaningful.", strings[whitespace].head(8).tolist())
             if masks['equivalent'].any():

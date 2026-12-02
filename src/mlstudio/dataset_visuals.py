@@ -163,7 +163,7 @@ def build_chart(frame,config):
               'group':config.get('group',''),'statistic':config.get('statistic','count'),'layout':'combined',
               'bins':config.get('bins',20),'orientation':config.get('orientation','vertical'),
               'top_n':config.get('top_n',20),'order':config.get('order','descending')}
-        result,figure=execute_request(frame,plan)
+        result,figure=execute_request(frame,plan,draw=kind not in {'scatter','box'})
         table=result['table'];support=result.get('support');title=result['title']
         notes=[result['protocol']];insights=result['insights'];axis=figure.axes[0]
         if kind=='scatter':
@@ -173,9 +173,18 @@ def build_chart(frame,config):
             chosen=pd.Series(all_positions).sample(n=5000,random_state=42).to_numpy() if len(all_positions)>5000 else all_positions
             if show and len(all_positions)>5000:
                 # Reserve room for the most extreme flagged observations before sampling.
-                extremes=[i for i in all_positions if mask[i]]
-                centers={c:float(frame[c].median()) for c in columns};spreads={c:max(float(frame[c].quantile(.75)-frame[c].quantile(.25)),1e-12) for c in columns}
-                extremes=sorted(extremes,key=lambda i:max(abs(float(frame[c].iloc[i])-centers[c])/spreads[c] for c in columns),reverse=True)[:50]
+                extremes_arr=all_positions[mask[all_positions]]
+                if len(extremes_arr)>50:
+                    c0,c1=columns[0],columns[1]
+                    med0=float(frame[c0].median());iqr0=max(float(frame[c0].quantile(.75)-frame[c0].quantile(.25)),1e-12)
+                    med1=float(frame[c1].median());iqr1=max(float(frame[c1].quantile(.75)-frame[c1].quantile(.25)),1e-12)
+                    s0=np.abs(frame[c0].to_numpy(dtype=float)[extremes_arr]-med0)/iqr0
+                    s1=np.abs(frame[c1].to_numpy(dtype=float)[extremes_arr]-med1)/iqr1
+                    scores=np.maximum(s0,s1)
+                    top_idx=np.argsort(scores)[::-1][:50]
+                    extremes=[int(extremes_arr[idx]) for idx in top_idx]
+                else:
+                    extremes=extremes_arr.tolist()
                 reserved=set(extremes)
                 chosen=np.asarray(extremes+[int(i) for i in chosen if i not in reserved][:5000-len(extremes)],dtype=int)
             points=frame.iloc[chosen][columns]
@@ -295,8 +304,10 @@ def build_chart(frame,config):
         else:axis.grid(axis='y',alpha=.17);axis.set_axisbelow(True)
     interactive=None
     if kind=='scatter':
-        interactive={'columns':columns,'points':[[int(pos),float(frame.iloc[pos][columns[0]]),float(frame.iloc[pos][columns[1]])] for pos in chosen],
-            'flagged_positions':[int(pos) for pos in chosen if show and mask[pos]],
+        xs=frame[columns[0]].iloc[chosen].tolist()
+        ys=frame[columns[1]].iloc[chosen].tolist()
+        interactive={'columns':columns,'points':[[int(pos),float(x),float(y)] for pos,x,y in zip(chosen.tolist(),xs,ys)],
+            'flagged_positions':[int(pos) for pos in chosen.tolist() if show and mask[pos]],
             'note':'Up to 5,000 finite points shown. Region selection checks all active rows, including points omitted from this display.'}
     from .chart_style import style_figure
     style_figure(figure)

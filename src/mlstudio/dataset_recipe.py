@@ -13,6 +13,7 @@ OPERATIONS = {
     "Drop missing rows": ("Cleaning", "optional", "", []),
     "Remove duplicates": ("Cleaning", "none", "", []),
     "Cap outliers (IQR)": ("Cleaning", "column", "", []),
+    "Clean mixed numeric": ("Cleaning", "column", "mode", ["extract", "coerce"]),
     "Replace infinity with missing": ("Cleaning", "column", "", []),
     "Remove sparse feature": ("Cleaning", "column", "threshold", []),
     "Normalize feature": ("Scaling", "column", "method", ["standard", "minmax", "robust", "maxabs"]),
@@ -24,6 +25,7 @@ OPERATIONS = {
     "Extract date part": ("Feature engineering", "column", "part", ["year", "month", "day", "weekday", "hour"]),
     "Trim whitespace": ("Text", "column", "", []),
     "Lowercase labels": ("Text", "column", "", []),
+    "Standardize text case": ("Text", "column", "case", ["title", "lower", "upper"]),
     "Keep columns": ("Selection", "multiple", "", []),
     "Drop columns": ("Selection", "multiple", "", []),
     "Reorder columns": ("Selection", "multiple", "", []),
@@ -86,10 +88,10 @@ def review_recipe(frame, steps, target="", task="classification", selected=None)
             raise ValueError(f"Step {i + 1}: choose input features instead of the designated outcome.")
         if target and (operation == "Drop columns" and target in columns or
                        operation == "Keep columns" and target not in columns or
-                       operation in {"Fill missing", "Cap outliers (IQR)", "Replace infinity with missing",
+                       operation in {"Fill missing", "Cap outliers (IQR)", "Clean mixed numeric", "Replace infinity with missing",
                                      "Remove sparse feature", "Normalize feature", "Transform measurement",
                                      "One-hot encode", "Encode category", "Discretize feature",
-                                     "Trim whitespace", "Lowercase labels"} and target in columns):
+                                     "Trim whitespace", "Lowercase labels", "Standardize text case"} and target in columns):
             raise ValueError(f"Step {i + 1}: keep the designated outcome column unchanged.")
         previous = current
         try:

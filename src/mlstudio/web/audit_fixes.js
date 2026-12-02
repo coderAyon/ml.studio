@@ -4,10 +4,20 @@ Object.assign(researchVariants,{baseline:'Saved preparation plan',mean:'Saved pl
 const auditUI={pending:null,parameters:{},tune:'',compare:null,predict:{encoding:'utf-8-sig',decimal:'.',delimiter:null,header:true}};
 function preparationDirty(){return !!state.dataset&&prepUI.source===state.dataset.source&&!!prepUI.draft&&JSON.stringify(prepUI.draft)!==JSON.stringify(state.preprocessing.preparation);}
 const auditNavigate=navigate;
-navigate=function(page){if(view.page==='preprocessing'&&page!=='preprocessing'&&preparationDirty()){auditUI.pending={page,plan:structuredClone(prepUI.draft)};toast('Saving preparation before continuing…');return cmd('training_preparation',prepUI.draft);}return auditNavigate(page);};
+navigate=function(page){
+  if(view.page==='preprocessing'&&page!=='preprocessing'&&preparationDirty()){
+    const plan=structuredClone(prepUI.draft);
+    auditUI.pending=null;
+    if(state?.preprocessing){state.preprocessing.preparation=plan;if(typeof prepUI!=='undefined')prepUI.prepKey=JSON.stringify(plan);}
+    auditNavigate(page);
+    cmd('training_preparation',{...plan,_silent:true});
+    return;
+  }
+  return auditNavigate(page);
+};
 studioUI.navigate=navigate;
 const auditRender=render;
-render=function(){auditRender();if(auditUI.pending&&JSON.stringify(state.preprocessing.preparation)===JSON.stringify(auditUI.pending.plan)){const page=auditUI.pending.page;auditUI.pending=null;auditNavigate(page);}};
+render=function(){auditRender();};
 document.addEventListener('change',e=>{
  if(!e.target.closest('.prep-training')) return;
  const label=document.getElementById('prep-save-state');

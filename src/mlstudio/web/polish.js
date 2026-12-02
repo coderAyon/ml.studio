@@ -1,5 +1,5 @@
 // Motion only accompanies deliberate navigation and new results, never status polling.
-const appearance={page:null,source:null,theme:null,modal:'none',plot:null,media:matchMedia('(prefers-reduced-motion: reduce)'),animations:new Set(),transitionTimer:null};
+const appearance={page:null,subTab:'',source:null,theme:null,modal:'none',plot:null,media:matchMedia('(prefers-reduced-motion: reduce)'),animations:new Set(),transitionTimer:null};
 const appearanceIcons={moon:'M20.5 13.3A8.5 8.5 0 0 1 10.7 3.5a8.5 8.5 0 1 0 9.8 9.8Z',sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4'};
 function appearanceIcon(name){return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${appearanceIcons[name]}"></path></svg>`;}
 function motionAllowed(){return !appearance.media.matches&&!state?.preferences?.reduce_motion;}
@@ -9,15 +9,18 @@ const appearanceRender=render;render=function(){
  const active=document.activeElement;
  const focusKey=active?.id?'#'+CSS.escape(active.id):active?.hasAttribute('data-exclude')?'[data-exclude="'+CSS.escape(active.dataset.exclude)+'"]':active?.hasAttribute('data-research-algorithm')?'[data-research-algorithm="'+CSS.escape(active.dataset.researchAlgorithm)+'"]':active?.hasAttribute('data-cluster-feature')?'[data-cluster-feature="'+CSS.escape(active.dataset.clusterFeature)+'"]':null;
  const focus=focusKey?{selector:focusKey,value:active.value,start:active.selectionStart,end:active.selectionEnd}:null;
- const tableScroll=Array.from(document.querySelectorAll('.table-scroll')).map(table=>[table.scrollLeft,table.scrollTop]);
+ const subTab=view.page==='data'?view.dataTab:(view.page==='preprocessing'&&typeof prepUI!=='undefined'?prepUI.section:'');
+ const pageChanged=appearance.page!==view.page,tabChanged=appearance.subTab!==subTab,sourceChanged=appearance.source!==(state?.dataset?.source||'');
+ appearance.subTab=subTab;
+ const tableScroll=(!pageChanged&&!tabChanged&&!sourceChanged)?Array.from(document.querySelectorAll('.table-scroll')).map(table=>[table.scrollLeft,table.scrollTop]):[];
  const controlled=new Set(['learning-task','task-choice','pref-theme','pref-autosave','pref-reduce-motion','pref-budget','health-task',
   'theme-choice-pastel','theme-choice-dark','theme-choice-contrast','model-tune']);
  const drafts=Array.from(document.querySelectorAll('#content input[id],#content select[id],#content textarea[id]')).filter(input=>!controlled.has(input.id)&&!input.hasAttribute('data-model-param')&&!input.id.startsWith('lab-')&&!input.id.startsWith('insight-')&&!input.id.startsWith('visual-')&&!input.id.startsWith('prep-')&&!input.id.startsWith('minimal-')&&!input.id.startsWith('easy-')&&!input.id.startsWith('dv-')&&!input.id.startsWith('biz-')&&!input.disabled).map(input=>({id:input.id,value:input.value,checked:input.checked,type:input.type}));
- const pageChanged=appearance.page!==view.page,sourceChanged=appearance.source!==(state?.dataset?.source||'');
+ const skipSameViewCheck=true;
  appearanceRender();applyAppearance();
  if(!pageChanged&&!sourceChanged)for(const draft of drafts){const input=document.getElementById(draft.id);if(!input)continue;if(input.tagName==='SELECT'){if(Array.from(input.options).some(option=>option.value===draft.value))input.value=draft.value;}else if(['checkbox','radio'].includes(draft.type))input.checked=draft.checked;else input.value=draft.value;}
  if(view.page==='safety')toggleProtocolFields();
- if(!pageChanged&&!sourceChanged)document.querySelectorAll('.table-scroll').forEach((table,i)=>{if(tableScroll[i]){table.scrollLeft=tableScroll[i][0];table.scrollTop=tableScroll[i][1];}});
+ if(!pageChanged&&!tabChanged&&!sourceChanged&&tableScroll.length)document.querySelectorAll('.table-scroll').forEach((table,i)=>{const pos=tableScroll[i];if(pos){if(pos[0])table.scrollLeft=pos[0];if(pos[1])table.scrollTop=pos[1];}});
  if(focus&&!pageChanged&&!sourceChanged){const input=document.querySelector(focus.selector);if(input){if(input.tagName==='INPUT'&&!input.id.startsWith('biz-')&&!['checkbox','radio'].includes(input.type))input.value=focus.value;input.focus({preventScroll:true});if(input.tagName==='INPUT'&&['text','search','url','tel','password'].includes(input.type)&&focus.start!==null)input.setSelectionRange(focus.start,focus.end);}}
  if(pageChanged||sourceChanged){for(const animation of appearance.animations)animation.cancel();appearance.animations.clear();animateUI(document.getElementById('content'),[{opacity:.88,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:180});const cards=document.querySelectorAll('#content>.panel,#content>.workspace-unified,#content>.prep-workspace>.panel');Array.from(cards).slice(0,3).forEach((card,i)=>animateUI(card,[{transform:'translateY(5px)'},{transform:'translateY(0)'}],{duration:210,delay:i*25}));}
  const plot=state?.clustering?JSON.stringify([state.clustering.algorithm,state.clustering.parameters,state.clustering.metrics]):null;

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from .data import Transformation
-from .quality_rules import label_masks
+from .quality_rules import inspect_smart_clean, is_date_like_series, label_masks
 
 
 EXPLORATORY_OPERATIONS = frozenset({
@@ -153,8 +153,9 @@ def active_normalizations(transformations):
                     settings["column"] = new
                 stacks[new] = stack
         elif operation in {"Drop columns", "Remove sparse feature", "Remove constant feature",
-                           "Discretize feature", "One-hot encode", "Convert to numeric",
-                           "Convert to text", "Convert to category", "Convert to datetime", "Transform measurement", "Encode category"}:
+                           "Discretize feature", "One-hot encode", "Convert to numeric", "Clean mixed numeric",
+                           "Convert to text", "Convert to category", "Convert to datetime",
+                           "Standardize text case", "Transform measurement", "Encode category"}:
             for column in columns:
                 stacks.pop(column, None)
         elif operation == "Keep columns":
@@ -296,8 +297,9 @@ def inspect_finding(frame, issue):
         "Potential outliers": ["Cap outliers (IQR)", "Remove outlier rows (IQR)"],
         "Missing values": ["Fill missing", "Drop missing rows"],
         "Repeated rows": ["Remove duplicates"],
-        "Surrounding whitespace": ["Trim whitespace"],
-        "Equivalent category labels": ["Trim whitespace", "Lowercase labels"],
+        "Surrounding whitespace": ["Trim whitespace", "Standardize text case"],
+        "Equivalent category labels": ["Standardize text case", "Trim whitespace", "Lowercase labels"],
+        "Possibly mixed numeric values": ["Clean mixed numeric", "Convert to numeric"],
         "Infinite numeric values": ["Replace infinity with missing"],
         "Empty or constant column": ["Drop columns"],
     }.get(title, [])
@@ -513,6 +515,107 @@ def _equal_cells(before, after):
     return equal
 
 
+def _cell_differs(before_val, after_val):
+    left, right = _json_value(before_val), _json_value(after_val)
+    if left is None or right is None:
+        return left is not right
+    if isinstance(left, bool) != isinstance(right, bool):
+        return True
+    return left != right
+
+
+def _preview_cell_diff(frame, proposed, before_preview, after_preview, *, after_to_before=None, removed_positions=None):
+    """Build exact cell highlight maps for visible Before and After preview tables."""
+    before_pos = before_preview.get("positions", [])
+    after_pos = after_preview.get("positions", [])
+    shared = [c for c in before_preview.get("columns", []) if c in after_preview.get("columns", []) and c in frame and c in proposed]
+    before_changed, after_changed = {}, {}
+    before_set = set(before_pos)
+    if shared:
+        if after_to_before is None and len(frame) == len(proposed):
+            after_to_before = {p: p for p in after_pos}
+        if after_to_before:
+            for pos_a in after_pos:
+                pos_b = after_to_before.get(pos_a)
+                if pos_b is None or not (1 <= pos_b <= len(frame)) or not (1 <= pos_a <= len(proposed)):
+                    continue
+                cols = [str(c) for c in shared if _cell_differs(frame.iloc[pos_b - 1][c], proposed.iloc[pos_a - 1][c])]
+                if cols:
+                    after_changed[str(pos_a)] = cols
+                    if pos_b in before_set:
+                        before_changed[str(pos_b)] = cols
+    removed = [int(p) for p in (removed_positions or []) if p in before_set]
+    return {"before_changed": before_changed, "after_changed": after_changed, "removed_positions": removed}
+
+
+def _series_diff_mask(before_series, after_series):
+    """Vectorized cell-diff mask matching _cell_differs semantics."""
+    n = len(before_series)
+    if not n:
+        return np.zeros(0, dtype=bool)
+    b_dtype, a_dtype = before_series.dtype, after_series.dtype
+    if (
+        b_dtype == a_dtype
+        and isinstance(b_dtype, np.dtype)
+        and (
+            pd.api.types.is_bool_dtype(b_dtype)
+            or pd.api.types.is_integer_dtype(b_dtype)
+            or pd.api.types.is_float_dtype(b_dtype)
+        )
+    ):
+        b_arr = before_series.to_numpy(copy=False)
+        a_arr = after_series.to_numpy(copy=False)
+        if pd.api.types.is_float_dtype(b_dtype):
+            b_na = np.isnan(b_arr)
+            a_na = np.isnan(a_arr)
+            return np.asarray((b_arr != a_arr) & ~(b_na & a_na), dtype=bool)
+        if pd.api.types.is_integer_dtype(b_dtype):
+            # Ints beyond 2**53-1 stringify cleanly in _json_value, which preserves distinctness anyway.
+            return np.asarray(b_arr != a_arr, dtype=bool)
+        return np.asarray(b_arr != a_arr, dtype=bool)
+    b_vals = before_series.tolist()
+    a_vals = after_series.tolist()
+    return np.fromiter((_cell_differs(x, y) for x, y in zip(b_vals, a_vals)), dtype=bool, count=n)
+
+
+def _column_comparison(before, after, row_map=None, changed_counts=None):
+    summary = []
+    after_shared = np.arange(len(after), dtype=int) if row_map is not None else None
+    for col in before.columns:
+        col_name = str(col)
+        if col not in after:
+            summary.append({
+                "column": col_name, "status": "Removed",
+                "dtype_before": str(before[col].dtype), "dtype_after": "—",
+                "missing_before": int(before[col].isna().sum()), "missing_after": 0,
+                "unique_before": int(before[col].nunique(dropna=True)), "unique_after": 0,
+                "changed_cells": int(len(before)),
+            })
+            continue
+        b, a = before[col], after[col]
+        b_miss, a_miss = int(b.isna().sum()), int(a.isna().sum())
+        b_uniq, a_uniq = int(b.nunique(dropna=True)), int(a.nunique(dropna=True))
+        b_type, a_type = str(b.dtype), str(a.dtype)
+        if changed_counts is not None and col_name in changed_counts:
+            changed = int(changed_counts[col_name])
+        elif row_map is not None and len(after):
+            changed = int(_series_diff_mask(b.iloc[row_map], a.iloc[after_shared]).sum())
+        elif len(before) == len(after):
+            changed = int(_series_diff_mask(b, a).sum())
+        else:
+            changed = 0
+        if changed or len(before) != len(after) or b_type != a_type or b_miss != a_miss or b_uniq != a_uniq:
+            summary.append({
+                "column": col_name,
+                "status": "Type converted + cleaned" if b_type != a_type else ("Cleaned" if changed or b_miss != a_miss else "Rows deduplicated"),
+                "dtype_before": b_type, "dtype_after": a_type,
+                "missing_before": b_miss, "missing_after": a_miss,
+                "unique_before": b_uniq, "unique_after": a_uniq,
+                "changed_cells": int(changed),
+            })
+    return summary
+
+
 def preview_change(frame, operation, column="", value="", target="", task="classification"):
     """JSON-safe affected-row before/after preview, with an operations replay record."""
     operation_value = value
@@ -592,10 +695,18 @@ def preview_change(frame, operation, column="", value="", target="", task="class
         operation_value = json.dumps(_operation_settings(value), allow_nan=False, separators=(",", ":"))
     elif operation in {"Discretize feature", "Remove sparse feature", "Remove constant feature", "One-hot encode"}:
         operation_value = json.dumps(_operation_settings(value), allow_nan=False, separators=(",", ":"))
+    before_preview = _preview(frame, affected, columns)
+    after_preview = _preview(proposed, after_positions, preferred_after)
+    removed_pos = [int(i) + 1 for i in affected] if removed_rows > 0 else []
+    diff = _preview_cell_diff(frame, proposed, before_preview, after_preview,
+                              after_to_before={p: p for p in after_preview["positions"]} if aligned else None,
+                              removed_positions=removed_pos)
     return {"receipt": receipt, "operation": {"operation": operation, "columns": columns, "value": operation_value},
             "operations": [{"operation": operation, "columns": columns, "value": operation_value}],
-            "column": column, "before": _preview(frame, affected, columns),
-            "after": _preview(proposed, after_positions, preferred_after), "summary": summary,
+            "column": column, "before": before_preview,
+            "after": after_preview, "summary": summary, "diff": diff,
+            "steps_applied": [summary.get("fill_method") and f"{operation} ({summary['fill_method']})" or operation],
+            "column_comparison": _column_comparison(frame, proposed) if len(frame) == len(proposed) else [],
             "bounds": bounds, "type_changes": types, "aligned_rows": aligned,
             "after_scope": ("Rows are deterministically shuffled; positions intentionally differ." if operation == "Randomize rows" else
                 "Same active row positions after the proposed change." if aligned else
@@ -826,12 +937,17 @@ def _build_bulk_preview(
         bulk_info["kind"] = kind
     if resolved_items:
         bulk_info["resolved_items"] = resolved_items
+    before_preview = _preview(frame, positions, [c for c in columns if c in frame])
+    after_preview = _preview(proposed, after_positions, [c for c in columns if c in proposed])
+    diff = _preview_cell_diff(frame, proposed, before_preview, after_preview)
     return {
         "receipt": receipt, "operation": combined_operation, "operations": replay_plan,
         "column": columns[0] if columns else "",
-        "before": _preview(frame, positions, [c for c in columns if c in frame]),
-        "after": _preview(proposed, after_positions, [c for c in columns if c in proposed]),
-        "summary": summary, "bounds": bounds or [],
+        "before": before_preview,
+        "after": after_preview,
+        "summary": summary, "diff": diff, "bounds": bounds or [],
+        "steps_applied": list(dict.fromkeys(applied_operations)),
+        "column_comparison": _column_comparison(frame, proposed) if aligned else [],
         "type_changes": [{"column": str(c), "before": str(frame[c].dtype), "after": str(proposed[c].dtype)}
                          for c in frame.columns if c in proposed and frame[c].dtype != proposed[c].dtype],
         "aligned_rows": aligned,
@@ -1054,6 +1170,387 @@ def preview_fix_all(frame, method="median", target="", task="classification"):
         kind="all",
         resolved_items=resolved_items,
     )
+
+
+def preview_smart_clean(frame, options=None, target="", task="classification"):
+    """Clean missing values, duplicates, mixed int/text columns, and text case with exact Before/After diff."""
+    _check_frame(frame)
+    opts = options if isinstance(options, dict) else {}
+    protect_target = bool(opts.get("protect_target", False)) and bool(target and target in frame)
+    protected = {target} if protect_target else set()
+    detected = inspect_smart_clean(frame)
+
+    mixed_mode = str(opts.get("mixed_numeric_mode", "extract"))
+    if mixed_mode not in {"extract", "coerce", "skip"}:
+        raise ValueError("Choose Extract numbers, Keep pure numbers, or Skip for mixed numeric columns.")
+    text_case = str(opts.get("text_case", "title"))
+    if text_case not in {"title", "lower", "upper", "trim_only", "skip"}:
+        raise ValueError("Choose Title Case, lowercase, UPPERCASE, Trim spaces only, or Skip for text columns.")
+    fill_numeric = str(opts.get("fill_numeric", "median"))
+    if fill_numeric not in {"median", "mean", "most_frequent", "constant", "drop_rows", "skip"}:
+        raise ValueError("Choose a valid numeric missing-value strategy.")
+    fill_category = str(opts.get("fill_category", "most_frequent"))
+    if fill_category not in {"most_frequent", "constant", "drop_rows", "skip"}:
+        raise ValueError("Choose a valid text/category missing-value strategy.")
+
+    clear_placeholders = bool(opts.get("clear_missing_tokens", True))
+    remove_duplicates = bool(opts.get("remove_duplicates", True))
+    clear_stray_numbers = bool(opts.get("clear_stray_text_numbers", False))
+    cap_outliers = bool(opts.get("cap_outliers", False))
+
+    if opts.get("mixed_numeric_columns") is not None:
+        raw_mixed = opts.get("mixed_numeric_columns") or []
+        mixed_cols = [str(c) for c in raw_mixed if c in frame and c not in protected]
+    else:
+        mixed_cols = [item["column"] for item in detected["mixed_numeric"] if item["column"] not in protected]
+
+    mixed_active = set(mixed_cols) if mixed_mode != "skip" else set()
+
+    if opts.get("stray_text_columns") is not None:
+        raw_stray = opts.get("stray_text_columns") or []
+        stray_cols = {str(c) for c in raw_stray if c in frame and c not in protected and c not in mixed_active}
+    elif clear_stray_numbers:
+        stray_cols = {item["column"] for item in detected["stray_text_numbers"] if item["column"] not in protected and item["column"] not in mixed_active}
+    else:
+        stray_cols = set()
+
+    if opts.get("text_columns") is not None:
+        raw_text = opts.get("text_columns") or []
+        text_cols = [str(c) for c in raw_text if c in frame and c not in protected and c not in mixed_active]
+    else:
+        text_cols = [
+            str(c) for c in frame.columns
+            if c not in protected and c not in mixed_active
+            and not pd.api.types.is_numeric_dtype(frame[c])
+            and not pd.api.types.is_bool_dtype(frame[c])
+            and not is_date_like_series(frame[c])
+        ]
+
+    proposed = frame.copy(deep=True)
+    row_map = np.arange(len(frame), dtype=int)
+    plan = []
+    steps_applied = []
+    touched_columns = []
+    exploratory = False
+    bounds = []
+    resolved_items = []
+    applied_operations = []
+
+    def _run_step(op, cols, val):
+        nonlocal proposed, row_map
+        candidate = Transformation(op, cols, val).preview(proposed)
+        if candidate.empty or not len(candidate.columns):
+            return proposed, False
+        if op == "Remove duplicates":
+            keep = ~proposed.duplicated(keep="first").to_numpy(dtype=bool)
+            row_map = row_map[keep]
+        elif op == "Drop missing rows":
+            subset = cols if cols else None
+            keep = (proposed[subset] if subset else proposed).notna().all(axis=1).to_numpy(dtype=bool)
+            row_map = row_map[keep]
+        proposed = candidate
+        plan.append({"operation": op, "columns": cols, "value": val})
+        applied_operations.append(op)
+        touched_columns.extend(cols)
+        return proposed, True
+
+    # 1. Replace infinite numeric entries with missing values first.
+    inf_cols = [
+        str(col) for col in proposed.select_dtypes(include="number").columns
+        if col not in protected and not pd.api.types.is_bool_dtype(proposed[col]) and proposed[col].isin([np.inf, -np.inf]).any()
+    ]
+    if inf_cols:
+        _, ok = _run_step("Replace infinity with missing", inf_cols, "")
+        if ok:
+            steps_applied.append(f"Replaced infinite values with Missing in {', '.join(inf_cols)}")
+            resolved_items.append({"title": "Infinite numeric values", "columns": inf_cols, "fixed_by": "Replace infinity with missing"})
+
+    # 2. Clean mixed integer/numeric & text columns.
+    cleaned_mixed = []
+    for col in mixed_cols:
+        if mixed_mode == "skip" or col not in proposed:
+            continue
+        cfg = json.dumps({"mode": mixed_mode}, allow_nan=False)
+        before_col = proposed[col].copy()
+        try:
+            _, ok = _run_step("Clean mixed numeric", [col], cfg)
+        except ValueError:
+            ok = False
+        if ok:
+            changed = str(before_col.dtype) != str(proposed[col].dtype) or any(
+                _cell_differs(x, y) for x, y in zip(before_col.tolist(), proposed[col].tolist())
+            )
+            if changed:
+                cleaned_mixed.append(col)
+            else:
+                plan.pop()
+                applied_operations.pop()
+    if cleaned_mixed:
+        mode_desc = "extracted numbers & marked stray text missing" if mixed_mode == "extract" else "converted pure numbers & cleared mixed text"
+        steps_applied.append(f"Fixed mixed numeric/text ({mode_desc}) in {', '.join(cleaned_mixed)}")
+        resolved_items.append({"title": "Possibly mixed numeric values", "columns": cleaned_mixed, "fixed_by": "Clean mixed numeric"})
+
+    # 3. Standardize text case, trim extra spaces, placeholder tokens, and optional stray numbers.
+    if text_cols and (text_case != "skip" or clear_placeholders or stray_cols):
+        case_mode = "keep" if text_case in {"trim_only", "skip"} else text_case
+        trim_flag = text_case != "skip" or clear_placeholders
+        text_groups = {}
+        for col in text_cols:
+            if col not in proposed:
+                continue
+            cfg_obj = {
+                "case": case_mode,
+                "trim": bool(trim_flag),
+                "clear_missing_tokens": bool(clear_placeholders),
+                "clear_numbers": bool(col in stray_cols),
+            }
+            cfg = json.dumps(cfg_obj, allow_nan=False, sort_keys=True)
+            candidate = Transformation("Standardize text case", [col], cfg).preview(proposed)
+            if any(_cell_differs(x, y) for x, y in zip(proposed[col].tolist(), candidate[col].tolist())):
+                text_groups.setdefault(cfg, []).append(col)
+        text_changed_cols = []
+        for cfg, cols in text_groups.items():
+            _, ok = _run_step("Standardize text case", cols, cfg)
+            if ok:
+                text_changed_cols.extend(cols)
+        if text_changed_cols:
+            case_label = {
+                "title": "Title Case + trimmed spaces",
+                "lower": "lowercase + trimmed spaces",
+                "upper": "UPPERCASE + trimmed spaces",
+                "trim_only": "trimmed whitespace",
+                "keep": "cleaned placeholder text",
+                "skip": "cleaned placeholder text",
+            }[text_case]
+            steps_applied.append(f"Standardized text ({case_label}) in {', '.join(text_changed_cols)}")
+            resolved_items.append({"title": "Surrounding whitespace", "columns": text_changed_cols, "fixed_by": "Standardize text case"})
+            resolved_items.append({"title": "Equivalent category labels", "columns": text_changed_cols, "fixed_by": "Standardize text case"})
+
+    # 4. Remove duplicate rows (also catches duplicates revealed after case/space/number cleaning).
+    if remove_duplicates:
+        dups_before = int(proposed.duplicated(keep="first").sum())
+        if dups_before:
+            _, ok = _run_step("Remove duplicates", [], "")
+            if ok:
+                steps_applied.append(f"Removed {dups_before} duplicate {'row' if dups_before == 1 else 'rows'}")
+                resolved_items.append({"title": "Repeated rows", "columns": [], "fixed_by": "Remove duplicates"})
+
+    # 5. Fill or drop missing values cleanly.
+    missing_cols = [str(c) for c in proposed.columns if c not in protected and proposed[c].isna().any()]
+    if missing_cols:
+        num_missing = [c for c in missing_cols if pd.api.types.is_numeric_dtype(proposed[c]) and not pd.api.types.is_bool_dtype(proposed[c])]
+        cat_missing = [c for c in missing_cols if c not in num_missing]
+        filled_cols = []
+        dropped_missing_rows = 0
+
+        if num_missing and fill_numeric != "skip":
+            if fill_numeric == "drop_rows":
+                for c in num_missing:
+                    if not proposed[c].isna().any() or not proposed[c].notna().any():
+                        continue
+                    rows_before_drop = len(proposed)
+                    _, ok = _run_step("Drop missing rows", [c], "")
+                    if ok:
+                        dropped_missing_rows += rows_before_drop - len(proposed)
+                        filled_cols.append(c)
+            else:
+                non_empty_num = [c for c in num_missing if proposed[c].notna().any()]
+                all_empty_num = [c for c in num_missing if not proposed[c].notna().any()]
+                if non_empty_num:
+                    cfg_num = {"method": fill_numeric}
+                    if fill_numeric == "constant":
+                        cfg_num["constant"] = opts.get("fill_numeric_constant", 0)
+                    _, ok = _run_step("Fill missing", non_empty_num, json.dumps(cfg_num, allow_nan=False))
+                    if ok:
+                        filled_cols.extend(non_empty_num)
+                        exploratory = True
+                if all_empty_num and fill_numeric == "constant":
+                    cfg_num = {"method": "constant", "constant": opts.get("fill_numeric_constant", 0)}
+                    _, ok = _run_step("Fill missing", all_empty_num, json.dumps(cfg_num, allow_nan=False))
+                    if ok:
+                        filled_cols.extend(all_empty_num)
+                        exploratory = True
+
+        # Refresh remaining category/text missing columns in case drop_rows cleared some.
+        cat_missing = [c for c in cat_missing if c in proposed and proposed[c].isna().any()]
+        if cat_missing and fill_category != "skip":
+            if fill_category == "drop_rows":
+                for c in cat_missing:
+                    if not proposed[c].isna().any() or not proposed[c].notna().any():
+                        continue
+                    rows_before_drop = len(proposed)
+                    _, ok = _run_step("Drop missing rows", [c], "")
+                    if ok:
+                        dropped_missing_rows += rows_before_drop - len(proposed)
+                        filled_cols.append(c)
+            else:
+                bool_cat = [c for c in cat_missing if pd.api.types.is_bool_dtype(proposed[c])]
+                text_cat = [c for c in cat_missing if c not in bool_cat]
+                if bool_cat:
+                    non_empty_bool = [c for c in bool_cat if proposed[c].notna().any()]
+                    if non_empty_bool:
+                        _, ok = _run_step("Fill missing", non_empty_bool, json.dumps({"method": "most_frequent"}, allow_nan=False))
+                        if ok:
+                            filled_cols.extend(non_empty_bool)
+                            exploratory = True
+                if text_cat:
+                    non_empty_cat = [c for c in text_cat if proposed[c].notna().any()]
+                    all_empty_cat = [c for c in text_cat if not proposed[c].notna().any()]
+                    if fill_category == "constant":
+                        const_text = str(opts.get("fill_category_constant", "Missing") or "Missing").strip() or "Missing"
+                        cfg_cat = json.dumps({"method": "constant", "constant": const_text}, allow_nan=False)
+                        _, ok = _run_step("Fill missing", text_cat, cfg_cat)
+                        if ok:
+                            filled_cols.extend(text_cat)
+                            exploratory = True
+                    else:
+                        if non_empty_cat:
+                            _, ok = _run_step("Fill missing", non_empty_cat, json.dumps({"method": "most_frequent"}, allow_nan=False))
+                            if ok:
+                                filled_cols.extend(non_empty_cat)
+                                exploratory = True
+                        if all_empty_cat:
+                            _, ok = _run_step("Fill missing", all_empty_cat, json.dumps({"method": "auto"}, allow_nan=False))
+                            if ok:
+                                filled_cols.extend(all_empty_cat)
+                                exploratory = True
+
+        if filled_cols or dropped_missing_rows:
+            dedup_fill = list(dict.fromkeys(filled_cols))
+            if dropped_missing_rows:
+                steps_applied.append(f"Removed {dropped_missing_rows} rows with missing values")
+            if dedup_fill and not (fill_numeric == "drop_rows" and fill_category == "drop_rows"):
+                fill_desc = []
+                if num_missing and fill_numeric not in {"skip", "drop_rows"}:
+                    fill_desc.append(f"numeric: {fill_numeric}")
+                if cat_missing and fill_category not in {"skip", "drop_rows"}:
+                    fill_desc.append(f"text: {fill_category.replace('_', ' ')}")
+                steps_applied.append(f"Filled missing values ({', '.join(fill_desc)}) in {', '.join(dedup_fill)}")
+            resolved_items.append({"title": "Missing values", "columns": dedup_fill, "fixed_by": "Fill missing"})
+
+    # 6. Optional IQR outlier capping.
+    if cap_outliers:
+        outlier_cols = []
+        for col in proposed.select_dtypes(include="number").columns:
+            if col in protected or pd.api.types.is_bool_dtype(proposed[col]):
+                continue
+            if pd.api.types.is_integer_dtype(proposed[col]) and proposed[col].dropna().map(lambda v: abs(int(v)) > 2**53).any():
+                continue
+            _, ev = iqr_evidence(proposed, col)
+            if ev["outlier_count"]:
+                outlier_cols.append(str(col))
+                bounds.append(ev)
+        if outlier_cols:
+            _, ok = _run_step("Cap outliers (IQR) across columns", outlier_cols, "")
+            if ok:
+                exploratory = True
+                steps_applied.append(f"Capped extreme IQR outliers in {', '.join(outlier_cols)}")
+                resolved_items.append({"title": "Potential outliers", "columns": outlier_cols, "fixed_by": "Cap outliers (IQR)"})
+
+    if not plan:
+        raise ValueError("No changes were needed for the selected cleaning options.")
+
+    dedup_columns = list(dict.fromkeys(touched_columns))
+    kept_set = set(row_map.tolist())
+    orig_to_after = {int(orig): int(a_idx) for a_idx, orig in enumerate(row_map.tolist())}
+    shared_cols = [c for c in frame.columns if c in proposed.columns]
+    changed_cells_total = 0
+    changed_counts = {}
+    row_changed = np.zeros(len(row_map), dtype=bool)
+    for c in shared_cols:
+        col_mask = _series_diff_mask(frame[c].iloc[row_map], proposed[c])
+        col_count = int(col_mask.sum())
+        changed_counts[str(c)] = col_count
+        if col_count:
+            changed_cells_total += col_count
+            row_changed |= col_mask
+    changed_orig_rows = [int(x) for x in row_map[row_changed].tolist()]
+    removed_orig_rows = [int(i) for i in range(len(frame)) if i not in kept_set]
+
+    if len(frame) <= PREVIEW_LIMIT:
+        before_indices = np.arange(len(frame), dtype=int)
+        after_indices = np.arange(len(proposed), dtype=int)
+    else:
+        prioritized = sorted(set(changed_orig_rows + removed_orig_rows))
+        for idx in range(len(frame)):
+            if len(prioritized) >= PREVIEW_LIMIT:
+                break
+            if idx not in prioritized:
+                prioritized.append(idx)
+        before_indices = np.array(sorted(prioritized[:PREVIEW_LIMIT]), dtype=int)
+        after_list = [orig_to_after[i] for i in before_indices if i in orig_to_after]
+        if len(after_list) < min(PREVIEW_LIMIT, len(proposed)):
+            seen_a = set(after_list)
+            for a_idx in range(len(proposed)):
+                if len(after_list) >= min(PREVIEW_LIMIT, len(proposed)):
+                    break
+                if a_idx not in seen_a:
+                    after_list.append(a_idx)
+        after_indices = np.array(after_list[:PREVIEW_LIMIT], dtype=int)
+
+    preferred_cols = [c for c in dedup_columns if c in frame] + [str(c) for c in frame.columns if c not in dedup_columns]
+    before_preview = _preview(frame, before_indices, preferred_cols)
+    after_preview = _preview(proposed, after_indices, [c for c in preferred_cols if c in proposed])
+    after_to_before = {int(a_idx) + 1: int(row_map[a_idx]) + 1 for a_idx in after_indices}
+    removed_positions = [int(i) + 1 for i in removed_orig_rows]
+    diff = _preview_cell_diff(frame, proposed, before_preview, after_preview,
+                              after_to_before=after_to_before, removed_positions=removed_positions)
+
+    removed_rows = max(0, len(frame) - len(proposed))
+    removed_columns = max(0, len(frame.columns) - len(proposed.columns))
+    affected_rows = len(set(changed_orig_rows) | set(removed_orig_rows))
+    summary = {
+        "before_rows": len(frame), "after_rows": len(proposed),
+        "before_columns": len(frame.columns), "after_columns": len(proposed.columns),
+        "affected_rows": int(affected_rows), "changed_cells": int(changed_cells_total),
+        "removed_rows": removed_rows, "removed_columns": removed_columns,
+        "before_missing": int(frame.isna().sum().sum()), "after_missing": int(proposed.isna().sum().sum()),
+        "before_duplicates": int(frame.duplicated().sum()), "after_duplicates": int(proposed.duplicated().sum()),
+        "step_count": len(plan),
+    }
+
+    replay = json.dumps({"batch_operations": plan}, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    replay_plan = [{"operation": "Smart clean dataset", "columns": dedup_columns, "value": replay}]
+    combined_operation = {"operation": "Smart clean dataset", "columns": dedup_columns, "value": replay, "label": "Smart clean"}
+    note = " · ".join(steps_applied) if steps_applied else "Smart clean batch plan."
+    receipt = cleaning_receipt(frame, proposed, summary, dedup_columns[0] if dedup_columns else "", "Smart clean dataset")
+    receipt["scope"] = "Smart clean Before & After review covering missing values, duplicates, mixed numeric/text, and text formatting."
+    receipt["requires_training_fold_fit"] = exploratory
+    receipt["warnings"].append(note)
+    receipt["target_shift"] = target_shift(frame, proposed, target, task)
+    type_changes = [{"column": str(c), "before": str(frame[c].dtype), "after": str(proposed[c].dtype)}
+                    for c in frame.columns if c in proposed and frame[c].dtype != proposed[c].dtype]
+    return {
+        "receipt": receipt,
+        "operation": combined_operation,
+        "operations": replay_plan,
+        "column": dedup_columns[0] if dedup_columns else "",
+        "before": before_preview,
+        "after": after_preview,
+        "summary": summary,
+        "diff": diff,
+        "steps_applied": steps_applied,
+        "column_comparison": _column_comparison(frame, proposed, row_map=row_map, changed_counts=changed_counts),
+        "bounds": bounds,
+        "type_changes": type_changes,
+        "aligned_rows": removed_rows == 0,
+        "after_scope": (
+            "Removed rows are highlighted in Before; kept rows stay mapped directly to their cleaned values in After."
+            if removed_rows else "Same row positions before and after cleaning; changed cells are highlighted."
+        ),
+        "caution": "Dataset cleaning changes the active dataset version (Undo restores original rows). For model evaluation, fit imputation/scaling inside training splits.",
+        "exploratory": exploratory,
+        "note": f"Showing up to {PREVIEW_LIMIT} rows and {PREVIEW_COLUMNS} columns. All changed cells are highlighted.",
+        "bulk": {
+            "kind": "smart_clean",
+            "title": "Smart clean",
+            "action": "Smart clean dataset",
+            "columns": dedup_columns,
+            "note": note,
+            "applied_operations": list(dict.fromkeys(applied_operations)),
+            "resolved_items": resolved_items,
+        },
+    }
 
 
 def cleaning_receipt(before, after, summary, column, operation):

@@ -1,11 +1,28 @@
 // One preparation workspace: select a finding, inspect evidence, then preview a change.
-const prepUI={section:'issues',previewSection:'issues',filter:'all',findingsPage:0,source:'',operation:'Normalize feature',column:'',manual:{},bulkMethod:'median',draft:null,prepKey:''};
-function prepActiveNormalizations(){const stacks=new Map();for(const item of state.dataset?.transformations||[]){let settings={};try{settings=JSON.parse(item.value||'{}')}catch{}const columns=item.columns||[],col=columns[0];if(item.operation==='Normalize feature'&&col)stacks.set(col,[...(stacks.get(col)||[]),settings]);else if(item.operation==='De-normalize feature'&&col){const stack=stacks.get(col)||[];if(JSON.stringify(stack.at(-1))===JSON.stringify(settings))stack.pop();if(stack.length)stacks.set(col,stack);else stacks.delete(col);}else if(item.operation==='Rename column'&&col){const next=String(item.value||'').trim();if(stacks.has(col)&&next){const stack=stacks.get(col);stack.forEach(item=>item.column=next);stacks.set(next,stack);stacks.delete(col);}}else if(['Drop columns','Remove sparse feature','Remove constant feature','Discretize feature','One-hot encode','Convert to numeric','Convert to text','Convert to datetime'].includes(item.operation))columns.forEach(name=>stacks.delete(name));}return [...stacks.entries()].map(([column,stack])=>({column,settings:stack.at(-1)}));}
+const defaultSmartCleanState = () => ({
+  mixed_numeric_mode: 'extract',
+  mixed_numeric_columns: null,
+  text_case: 'title',
+  text_columns: null,
+  clear_missing_tokens: true,
+  clear_stray_text_numbers: false,
+  remove_duplicates: true,
+  fill_numeric: 'median',
+  fill_numeric_constant: '0',
+  fill_category: 'most_frequent',
+  fill_category_constant: 'Missing',
+  cap_outliers: false,
+  protect_target: false,
+  compareLayout: 'side',
+});
+const prepUI={section:'issues',previewSection:'issues',filter:'all',findingsPage:0,source:'',operation:'Normalize feature',column:'',manual:{},bulkMethod:'median',draft:null,prepKey:'',smart:defaultSmartCleanState()};
+function prepActiveNormalizations(){const stacks=new Map();for(const item of state.dataset?.transformations||[]){let settings={};try{settings=JSON.parse(item.value||'{}')}catch{}const columns=item.columns||[],col=columns[0];if(item.operation==='Normalize feature'&&col)stacks.set(col,[...(stacks.get(col)||[]),settings]);else if(item.operation==='De-normalize feature'&&col){const stack=stacks.get(col)||[];if(JSON.stringify(stack.at(-1))===JSON.stringify(settings))stack.pop();if(stack.length)stacks.set(col,stack);else stacks.delete(col);}else if(item.operation==='Rename column'&&col){const next=String(item.value||'').trim();if(stacks.has(col)&&next){const stack=stacks.get(col);stack.forEach(item=>item.column=next);stacks.set(next,stack);stacks.delete(col);}}else if(['Drop columns','Remove sparse feature','Remove constant feature','Discretize feature','One-hot encode','Convert to numeric','Clean mixed numeric','Standardize text case','Convert to text','Convert to datetime'].includes(item.operation))columns.forEach(name=>stacks.delete(name));}return [...stacks.entries()].map(([column,stack])=>({column,settings:stack.at(-1)}));}
 const prepFilterGroups = {
   'Transform features': [
     ['Normalize feature', 'Normalize or standardize'], ['De-normalize feature', 'Reverse normalization'],
     ['Discretize feature', 'Discretize into bins'], ['One-hot encode', 'One-hot encode a category'],
-    ['Convert to numeric', 'Convert to number'], ['Convert to text', 'Convert to text'], ['Convert to datetime', 'Convert to date and time'],
+    ['Clean mixed numeric', 'Clean mixed numbers & text'], ['Convert to numeric', 'Convert to number'],
+    ['Convert to text', 'Convert to text'], ['Convert to datetime', 'Convert to date and time'],
   ],
   'Select rows and columns': [
     ['Filter numeric range', 'Filter rows by numeric range'], ['Filter rows', 'Filter rows by text'],
@@ -16,7 +33,7 @@ const prepFilterGroups = {
     ['Fill missing', 'Fill missing values'], ['Drop missing rows', 'Drop rows with missing values'],
     ['Remove duplicates', 'Remove duplicate rows'], ['Cap outliers (IQR)', 'Cap outliers by IQR'],
     ['Remove outlier rows (IQR)', 'Remove outlier rows by IQR'], ['Replace infinity with missing', 'Replace infinite values'],
-    ['Trim whitespace', 'Trim whitespace'], ['Lowercase labels', 'Lowercase labels'],
+    ['Standardize text case', 'Standardize text case & spaces'], ['Trim whitespace', 'Trim whitespace'], ['Lowercase labels', 'Lowercase labels'],
   ],
 };
 
@@ -52,6 +69,11 @@ function prepManualValueControls(field) {
       return select('manual-fill-method','Fill method',methods,methods[0][0])
         + `<label id="prep-manual-fill-constant-wrap" ${draft['manual-fill-method']==='constant'?'':'hidden'}>Replacement value${constant}</label>`;
     }
+    case 'Clean mixed numeric':
+      return select('mixed-mode','Mode',[['extract','Extract numbers & set text to Missing'],['coerce','Keep pure numbers only & clear stray text']],'extract');
+    case 'Standardize text case':
+      return select('case-mode','Letter case',[['title','Title Case (e.g. Rahim, Dhaka)'],['lower','lowercase (e.g. rahim, dhaka)'],['upper','UPPERCASE (e.g. RAHIM, DHAKA)'],['keep','Trim extra spaces only']],'title')
+        + `<label class="prep-check"><input id="prep-case-placeholders" data-manual-field="case-placeholders" type="checkbox" ${draft['case-placeholders']?'checked':''}>Convert "N/A", "null", "?" to Missing</label>`;
     case 'Filter rows': return input('value','Text to keep');
     case 'Rename column': return input('value','New column name');
     default: return '';
@@ -82,9 +104,23 @@ function renderPrepToolbox(d) {
     </div>${available?'':'<p class="hint">No eligible column for this filter.</p>'}
     ${button('Preview transformation','search','prep_manual_preview',true,state.busy||!available)}</div></section>`;
 }
-function prepTable(data,highlight=[],rowLabel='Active row',flaggedCells=null){if(!data)return '';return `<div class="table-scroll prep-evidence-table"><table><thead><tr><th>${esc(rowLabel)}</th>${data.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${data.data.map((row,i)=>{const position=data.positions?.[i]??i+1;return `<tr><td class="index" title="Retained index ${esc(data.index[i])}">${position}</td>${row.map((v,j)=>`<td class="${highlight.includes(data.columns[j])||flaggedCells?.[position]?.includes(data.columns[j])?'prep-highlight':''}">${v===null?'<span class="null">Missing</span>':esc(v)}</td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;}
+function prepTable(data,highlight=[],rowLabel='Active row',flaggedCells=null,changedCells=null,removedRows=null){
+  if(!data)return '';
+  const removed=new Set((removedRows||[]).map(Number));
+  return `<div class="table-scroll prep-evidence-table"><table><thead><tr><th>${esc(rowLabel)}</th>${data.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${data.data.map((row,i)=>{
+    const position=data.positions?.[i]??i+1;
+    const isRemoved=removed.has(Number(position));
+    const changedCols=changedCells?.[String(position)]||changedCells?.[position]||[];
+    return `<tr class="${isRemoved?'prep-row-removed':''}"><td class="index" title="Retained index ${esc(data.index[i])}">${position}${isRemoved?'<span class="prep-removed-pill">Removed</span>':''}</td>${row.map((v,j)=>{
+      const col=data.columns[j];
+      const cellChanged=changedCols.includes(col);
+      const cls=cellChanged?'prep-cell-changed':(highlight.includes(col)||flaggedCells?.[position]?.includes(col)?'prep-highlight':'');
+      return `<td class="${cls}">${v===null?'<span class="null">Missing</span>':esc(v)}</td>`;
+    }).join('')}</tr>`;
+  }).join('')}</tbody></table></div>`;
+}
 function prepBounds(bounds){return bounds?.length?`<div class="prep-fences">${bounds.map(b=>`<div><b>${esc(b.column)} · IQR rule</b><p>Flagged below <strong>${insightNumber(b.lower)}</strong> or above <strong>${insightNumber(b.upper)}</strong></p><small>Q1 ${insightNumber(b.q1)} · Q3 ${insightNumber(b.q3)} · ${num(b.finite_count)} finite values · ${num(b.outlier_count)} flagged</small></div>`).join('')}</div>`:'';}
-const prepFixedLabels={'Fill missing':'Filled missing values','Drop missing rows':'Removed rows with missing values','Cap outliers (IQR)':'Capped with IQR limits','Remove outlier rows (IQR)':'Removed IQR outliers','Remove duplicates':'Removed repeated rows','Trim whitespace':'Trimmed whitespace','Lowercase labels':'Standardized label case','Replace infinity with missing':'Replaced infinite values','Convert to numeric':'Converted to numeric','Drop columns':'Removed empty or constant column','Transform measurement':'Normalized skewed distribution'};
+const prepFixedLabels={'Fill missing':'Filled missing values','Drop missing rows':'Removed rows with missing values','Cap outliers (IQR)':'Capped with IQR limits','Remove outlier rows (IQR)':'Removed IQR outliers','Remove duplicates':'Removed repeated rows','Trim whitespace':'Trimmed whitespace','Lowercase labels':'Standardized label case','Standardize text case':'Standardized text case & spaces','Clean mixed numeric':'Cleaned mixed numeric values','Replace infinity with missing':'Replaced infinite values','Convert to numeric':'Converted to numeric','Drop columns':'Removed empty or constant column','Transform measurement':'Normalized skewed distribution'};
 function prepColumnScope(columns) {
   return columns.length > 1 ? `${num(columns.length)} columns` : columns[0] || 'Dataset-wide';
 }
@@ -117,7 +153,164 @@ function openPrepareSection(section) {
   if (view.page !== 'preprocessing') navigate('preprocessing');
   else render();
 }
-const prepSections = [['issues','Review issues','shield'],['filters','Transform data','filter'],['training','Training preparation','layers']];
+const prepSections = [['issues','Review issues','shield'],['clean','Smart clean','spark'],['filters','Transform data','filter'],['training','Training preparation','layers']];
+
+function prepSmartOptionsPayload() {
+  const sc = prepUI.smart;
+  const payload = {
+    mixed_numeric_mode: sc.mixed_numeric_mode,
+    text_case: sc.text_case,
+    clear_missing_tokens: Boolean(sc.clear_missing_tokens),
+    clear_stray_text_numbers: Boolean(sc.clear_stray_text_numbers),
+    remove_duplicates: Boolean(sc.remove_duplicates),
+    fill_numeric: sc.fill_numeric,
+    fill_numeric_constant: sc.fill_numeric_constant,
+    fill_category: sc.fill_category,
+    fill_category_constant: sc.fill_category_constant,
+    cap_outliers: Boolean(sc.cap_outliers),
+    protect_target: Boolean(sc.protect_target),
+  };
+  if (Array.isArray(sc.mixed_numeric_columns)) payload.mixed_numeric_columns = sc.mixed_numeric_columns;
+  if (Array.isArray(sc.text_columns)) payload.text_columns = sc.text_columns;
+  return payload;
+}
+
+function prepSmartColumns(d) {
+  const sc = d.smart_clean || {};
+  const detectedMixed = new Set((sc.mixed_numeric || []).map(item => item.column));
+  const selectedMixed = Array.isArray(prepUI.smart.mixed_numeric_columns)
+    ? prepUI.smart.mixed_numeric_columns.filter(c => d.fields.some(f => f.name === c))
+    : [...detectedMixed];
+  const mixedSet = prepUI.smart.mixed_numeric_mode !== 'skip' ? new Set(selectedMixed) : new Set();
+  const candidateMixedCols = d.fields.filter(f => f.kind !== 'Numeric' && f.kind !== 'Boolean' && f.kind !== 'Date / time');
+  const candidateTextCols = d.fields.filter(f => f.kind !== 'Numeric' && f.kind !== 'Boolean' && f.kind !== 'Date / time' && !mixedSet.has(f.name) && f.role_hint !== 'Likely date / time');
+  const selectedText = Array.isArray(prepUI.smart.text_columns)
+    ? prepUI.smart.text_columns.filter(c => candidateTextCols.some(f => f.name === c))
+    : candidateTextCols.map(f => f.name);
+  return { sc, detectedMixed, selectedMixed, candidateMixedCols, candidateTextCols, selectedText };
+}
+
+function renderSmartCleanPanel(d) {
+  const s = prepUI.smart;
+  const { sc, detectedMixed, selectedMixed, candidateMixedCols, candidateTextCols, selectedText } = prepSmartColumns(d);
+  const detectedCaseMap = new Map((sc.text_case || []).map(item => [item.column, item]));
+  const detectedMixedMap = new Map((sc.mixed_numeric || []).map(item => [item.column, item]));
+  const totalMissing = Number(sc.missing_cells ?? d.missing_cells ?? 0) + Number(sc.placeholder_cells || 0);
+  const mixedSample = (sc.mixed_numeric || [])[0];
+  const caseSample = (sc.text_case || [])[0];
+
+  const mixedPills = candidateMixedCols.length
+    ? `<div class="prep-smart-col-list">${candidateMixedCols.map(f => {
+        const meta = detectedMixedMap.get(f.name);
+        const active = selectedMixed.includes(f.name);
+        return `<label class="prep-smart-chip ${meta ? 'is-flagged' : ''}" title="${meta ? 'Samples: ' + esc((meta.samples || []).join(', ')) : esc(f.name)}">
+          <input type="checkbox" data-prep-smart-col="mixed" value="${esc(f.name)}" ${active ? 'checked' : ''}>
+          <span>${esc(f.name)}${meta ? `<small>${num(meta.numeric_count)} num · ${num(meta.text_count + meta.placeholder_count)} text</small>` : ''}</span>
+        </label>`;
+      }).join('')}</div>`
+    : '<p class="hint">No text/mixed columns found for numeric conversion.</p>';
+
+  const textPills = candidateTextCols.length
+    ? `<div class="prep-smart-col-list">${candidateTextCols.map(f => {
+        const meta = detectedCaseMap.get(f.name);
+        const active = selectedText.includes(f.name);
+        return `<label class="prep-smart-chip ${meta ? 'is-flagged' : ''}" title="${meta ? 'Samples: ' + esc((meta.samples || []).join(', ')) : esc(f.name)}">
+          <input type="checkbox" data-prep-smart-col="text" value="${esc(f.name)}" ${active ? 'checked' : ''}>
+          <span>${esc(f.name)}${meta ? `<small>${esc((meta.samples || []).slice(0, 2).join(', '))}</small>` : ''}</span>
+        </label>`;
+      }).join('')}</div>`
+    : '<p class="hint">No text/name columns need formatting.</p>';
+
+  return `<section class="panel prep-smart-panel">
+    <div class="panel-head">
+      <div><h2>Smart clean & Before/After</h2>
+      <p>Clean mixed numbers & text, inconsistent upper/lower case, duplicate rows, and missing values in one step.</p></div>
+    </div>
+    <div class="panel-body">
+      <div class="prep-smart-summary">
+        <div class="${totalMissing ? 'is-warn' : ''}"><span>Missing / placeholders</span><b>${num(totalMissing)}</b></div>
+        <div class="${sc.duplicate_rows ? 'is-warn' : ''}"><span>Duplicate rows</span><b>${num(sc.duplicate_rows || 0)}</b></div>
+        <div class="${sc.mixed_numeric?.length ? 'is-warn' : ''}"><span>Mixed int & text cols</span><b>${num(sc.mixed_numeric?.length || 0)}</b><small>${mixedSample ? esc(mixedSample.column) : 'Clean'}</small></div>
+        <div class="${sc.text_case?.length ? 'is-warn' : ''}"><span>Mixed case / spaces</span><b>${num(sc.text_case?.length || 0)}</b><small>${caseSample ? esc(caseSample.column) : 'Uniform'}</small></div>
+      </div>
+
+      <div class="prep-smart-section">
+        <div class="prep-smart-section-head"><b>1. Mixed numbers & text (int + text)</b><span class="tag ${detectedMixed.size ? 'orange' : ''}">${num(selectedMixed.length)} selected</span></div>
+        <label class="prep-smart-field">Action<select data-prep-smart-field="mixed_numeric_mode">${prepOptions([
+          ['extract', 'Extract numbers (text → Missing)'],
+          ['coerce', 'Keep pure numbers (text → Missing)'],
+          ['skip', 'Skip mixed numeric conversion'],
+        ], s.mixed_numeric_mode)}</select></label>
+        ${s.mixed_numeric_mode === 'skip' ? '' : mixedPills}
+        ${sc.stray_text_numbers?.length || s.clear_stray_text_numbers ? `<label class="prep-check prep-smart-check"><input type="checkbox" data-prep-smart-field="clear_stray_text_numbers" ${s.clear_stray_text_numbers ? 'checked' : ''}>Also clear stray pure numbers inside text/name columns (${esc((sc.stray_text_numbers || []).map(x => x.column).join(', ') || 'none')})</label>` : ''}
+      </div>
+
+      <div class="prep-smart-section">
+        <div class="prep-smart-section-head"><b>2. Upper / lower case & whitespace</b><span class="tag ${sc.text_case?.length ? 'purple' : ''}">${num(selectedText.length)} selected</span></div>
+        <label class="prep-smart-field">Text formatting<select data-prep-smart-field="text_case">${prepOptions([
+          ['title', 'Title Case (Rahim, Dhaka)'],
+          ['lower', 'lowercase (rahim, dhaka)'],
+          ['upper', 'UPPERCASE (RAHIM, DHAKA)'],
+          ['trim_only', 'Trim extra spaces only'],
+          ['skip', 'Skip text formatting'],
+        ], s.text_case)}</select></label>
+        ${s.text_case === 'skip' ? '' : textPills}
+        <label class="prep-check prep-smart-check"><input type="checkbox" data-prep-smart-field="clear_missing_tokens" ${s.clear_missing_tokens ? 'checked' : ''}>Convert "N/A", "null", "?", "-" and blank text into Missing</label>
+      </div>
+
+      <div class="prep-smart-section">
+        <div class="prep-smart-section-head"><b>3. Duplicates & Missing values</b></div>
+        <label class="prep-check prep-smart-check"><input type="checkbox" data-prep-smart-field="remove_duplicates" ${s.remove_duplicates ? 'checked' : ''}>Remove duplicate rows (runs after text & numeric normalization)</label>
+        <div class="prep-smart-fill-grid">
+          <label class="prep-smart-field">Numeric missing fill<select data-prep-smart-field="fill_numeric">${prepOptions([
+            ['median', 'Median (recommended)'],
+            ['mean', 'Mean (average)'],
+            ['most_frequent', 'Most frequent'],
+            ['constant', 'Constant value'],
+            ['drop_rows', 'Drop rows with missing numbers'],
+            ['skip', 'Leave numeric missing'],
+          ], s.fill_numeric)}</select></label>
+          <label class="prep-smart-field" ${s.fill_numeric === 'constant' ? '' : 'hidden'}>Numeric constant<input class="input" type="number" step="any" data-prep-smart-field="fill_numeric_constant" value="${esc(s.fill_numeric_constant)}"></label>
+          <label class="prep-smart-field">Text / category missing fill<select data-prep-smart-field="fill_category">${prepOptions([
+            ['most_frequent', 'Most frequent (or "Missing")'],
+            ['constant', 'Constant label'],
+            ['drop_rows', 'Drop rows with missing text'],
+            ['skip', 'Leave text missing'],
+          ], s.fill_category)}</select></label>
+          <label class="prep-smart-field" ${s.fill_category === 'constant' ? '' : 'hidden'}>Category label<input class="input" type="text" data-prep-smart-field="fill_category_constant" value="${esc(s.fill_category_constant)}"></label>
+        </div>
+      </div>
+
+      <div class="prep-smart-section prep-smart-extras">
+        <label class="prep-check prep-smart-check"><input type="checkbox" data-prep-smart-field="cap_outliers" ${s.cap_outliers ? 'checked' : ''}>Cap extreme numeric outliers (1.5 × IQR)</label>
+        ${state.target ? `<label class="prep-check prep-smart-check"><input type="checkbox" data-prep-smart-field="protect_target" ${s.protect_target ? 'checked' : ''}>Keep outcome column (${esc(state.target)}) unchanged</label>` : ''}
+      </div>
+
+      <div class="actions prep-smart-actions">
+        <button type="button" class="button" data-prep-smart-preview ${state.busy ? 'disabled' : ''}>${icon('search')}Preview Before & After</button>
+        <button type="button" class="button primary" data-prep-smart-apply ${state.busy ? 'disabled' : ''}>${icon('spark')}Clean & show Before/After</button>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderSmartCleanBaseline(d) {
+  const preview = d.preview ? {
+    columns: d.preview.columns,
+    index: d.preview.index.slice(0, 20),
+    positions: d.preview.index.slice(0, 20).map((_, idx) => idx + 1),
+    data: d.preview.data.slice(0, 20),
+  } : null;
+  const sc = d.smart_clean || {};
+  const highlight = [...new Set([
+    ...(sc.mixed_numeric || []).map(x => x.column),
+    ...(sc.text_case || []).map(x => x.column),
+  ])];
+  return `<div class="prep-smart-baseline">
+    <p class="hint">Showing up to 20 active rows (${num(d.rows)} total rows · ${num(d.columns)} columns). Columns with mixed numeric/text or inconsistent casing are tinted below. Click <strong>Clean & show Before/After</strong> to preprocess and compare side-by-side.</p>
+    ${prepTable(preview, highlight, 'Row')}
+  </div>`;
+}
 
 function renderPreprocessing() {
   const d = state.dataset;
@@ -132,6 +325,7 @@ function renderPreprocessing() {
     prepUI.manual = {};
     prepUI.draft = null;
     prepUI.previewSection = 'issues';
+    prepUI.smart = defaultSmartCleanState();
   }
   const key = JSON.stringify(p.preparation);
   if (!prepUI.draft || key !== prepUI.prepKey) {
@@ -141,30 +335,49 @@ function renderPreprocessing() {
   const section = prepUI.section, preview = prepUI.previewSection === section && p.preview;
   const nav = `<div class="prep-sections" role="group" aria-label="Preparation tools">${prepSections.map(([key,label,glyph])=>
     `<button type="button" data-prep-section="${key}" aria-pressed="${key===section}">${icon(glyph)}${label}</button>`).join('')}</div>`;
-  let controls, review = '', heading = '';
+  let controls, review = '', heading = '', dismissResult = false;
   if (section === 'training') {
     controls = renderTrainingPrep();
     if (p.training_preview) {
       heading = 'Transformed values';
       review = valueComparison(p.training_preview);
     }
+  } else if (section === 'clean') {
+    controls = renderSmartCleanPanel(d);
+    if (preview) {
+      heading = 'Review Before & After';
+      review = renderBeforeAfterView(preview, 'preview');
+    } else if (p.last_result) {
+      heading = 'Preprocessed Result · Before & After';
+      review = renderBeforeAfterView(p.last_result, 'applied');
+      dismissResult = true;
+    } else {
+      heading = 'Current table (Before cleaning)';
+      review = renderSmartCleanBaseline(d);
+    }
   } else {
     controls = section === 'filters' ? renderPrepToolbox(d) : renderIssueList(p);
     if (preview) {
       heading = 'Review before & after';
-      review = renderPrepPreview(preview);
+      review = renderBeforeAfterView(preview, 'preview');
     } else if (section === 'issues' && p.detail) {
       heading = p.detail.title === 'Potential outliers' ? 'Outliers' : p.detail.title;
       review = renderPrepFinding(p.detail);
+    } else if (p.last_result) {
+      heading = 'Preprocessed Result · Before & After';
+      review = renderBeforeAfterView(p.last_result, 'applied');
+      dismissResult = true;
     }
   }
   const actions = button('Undo','undo','undo',false,state.busy||!d.can_undo)
     + button('Redo','redo','redo',false,state.busy||!d.can_redo)
     + button('Export CSV','download','export_csv',false,state.busy)
     + pageButton('Train a model','brain','models');
+  const headAction = section === 'issues' && p.detail && !preview
+    ? button('Collapse details','close','preprocess_close',false,state.busy)
+    : dismissResult ? button('Dismiss','close','preprocess_result_dismiss',false,state.busy) : '';
   const inspector = review ? `<section class="panel prep-review" ${section==='issues'?'id="prep-issue-details"':''} aria-live="polite">
-    <div class="panel-head"><h2>${esc(heading)}</h2>
-    ${section==='issues'?button('Collapse details','close','preprocess_close',false,state.busy):''}</div>
+    <div class="panel-head"><h2>${esc(heading)}</h2>${headAction}</div>
     <div class="panel-body">${review}</div></section>` : '';
   return `<div class="preprocessing-page">${title('Prepare data',`${esc(d.name)} · version ${num(d.version)}`,actions)}
     ${nav}<div class="prep-workspace ${review?'prep-workspace-evidence':'prep-workspace-list'}" data-prep-area="${section}">
@@ -244,8 +457,10 @@ const prepFixes={
  'Remove duplicates':['Remove repeated rows','Keep the first copy of each exact duplicate'],
  'Trim whitespace':['Trim extra spaces','Clean spaces around text values'],
  'Lowercase labels':['Make labels lowercase','Review the preview for categories that will merge'],
+ 'Standardize text case':['Standardize text case & trim spaces','Normalize inconsistent upper/lower case and spacing'],
  'Replace infinity with missing':['Replace infinite values','Then fill or review the resulting missing values'],
  'Drop columns':['Remove this column','Removes the selected column from this dataset version'],
+ 'Clean mixed numeric':['Clean mixed numbers & text','Extract numbers and turn stray text values into Missing'],
  'Convert to numeric':['Convert to numbers','Preview first; invalid text will be reported']
 };
 function renderPrepFix(op,col){const [label,note]=prepFixes[op]||[op,'Preview the change before applying it'];if(op==='Fill missing'){const kind=state.dataset?.fields.find(f=>f.name===col)?.kind||'',numeric=kind==='Numeric',datetime=kind==='Date / time',boolean=kind==='Boolean',methods=numeric?[['median','Median'],['mean','Mean'],['most_frequent','Most frequent'],['constant','Constant']]:[['most_frequent','Most frequent'],['constant','Constant']],fallback=numeric?'median':'most_frequent',constantControl=boolean?'<select data-prep-fill-constant><option value="false">False</option><option value="true">True</option></select>':`<input data-prep-fill-constant class="input" type="${numeric?'number':datetime?'date':'text'}" ${numeric?'step="any"':''} placeholder="${datetime?'Choose a date':'Enter replacement value'}">`;return `<div class="prep-fix-option prep-fill-option"><span><b>${esc(label)}</b><small>${esc(note)}</small></span><div class="prep-fill-controls"><label>Method<select data-prep-fill-method>${methods.map(([v,l])=>`<option value="${v}" ${v===fallback?'selected':''}>${l}</option>`).join('')}</select></label><label data-prep-fill-constant-wrap hidden>Constant value${constantControl}</label><div class="prep-fill-actions"><button class="button small" data-prep-apply-now="${esc(op)}" data-prep-column="${esc(col)}" ${state.busy?'disabled':''}>Apply fill</button><button class="button small primary" data-prep-operation="${esc(op)}" data-prep-column="${esc(col)}" ${state.busy?'disabled':''}>Preview fill</button></div></div></div>`;}return `<button class="prep-fix-option" data-prep-operation="${esc(op)}" data-prep-column="${esc(col)}" ${state.busy?'disabled':''}><span><b>${esc(label)}</b><small>${esc(note)}</small></span>${icon('arrow')}</button>`;}
@@ -309,22 +524,70 @@ function renderPrepFinding(detail) {
     ${checkedColumns}${alternatives}${!choices&&!bulk ? `<p class="prep-no-fix">${esc(detail.recommendation)}</p>` : ''}`;
 }
 
+function renderBeforeAfterView(p, mode = 'preview') {
+  const s = p.summary || {};
+  const op = p.operation || {};
+  const applied = mode === 'applied';
+  const label = applied ? (p.label || 'Preprocessing applied') : (op.label || (s.fill_method ? `${op.operation} · ${s.fill_method}` : op.operation));
+  const summaryParts = [];
+  if (s.affected_rows != null) summaryParts.push(`${num(s.affected_rows)} affected rows`);
+  if (s.removed_rows) summaryParts.push(`${num(s.removed_rows)} removed`);
+  if (s.before_missing !== s.after_missing) summaryParts.push(`Missing cells ${num(s.before_missing)} → ${num(s.after_missing)}`);
+  else if (s.changed_cells) summaryParts.push(`${num(s.changed_cells)} changed cells`);
+  const applyLabel = p.bulk ? (p.bulk.title === 'Missing values' ? 'Apply all missing fixes' : 'Apply all fixes') : 'Apply change';
+  const removal = (s.removed_rows || 0) > 0;
+  const diff = p.diff || {};
+  const steps = p.steps_applied || [];
+  const typeChanges = p.type_changes || [];
+  const colComparison = p.column_comparison || [];
+  const layout = prepUI.smart?.compareLayout || 'side';
+  const badge = applied
+    ? `<span class="tag green">Applied · Version ${num(p.version_before)} → Version ${num(p.version_after)}</span>`
+    : `<span class="tag purple">Preview only</span>`;
+  const banner = `<div class="prep-result-banner">${badge}<div><b>${esc(label)}</b><span>${esc(summaryParts.join(' · '))}</span></div></div>`;
+  const dupRemovedNote = (s.removed_rows || 0) > 0 && (s.before_duplicates || 0) === 0
+    ? `${num(s.removed_rows)} after normalizing`
+    : (s.before_duplicates > s.after_duplicates ? `${num(s.before_duplicates - s.after_duplicates)} removed` : 'None left');
+  const kpis = `<div class="prep-ba-kpis">
+    <div><span>Rows</span><b>${num(s.before_rows)} → ${num(s.after_rows)}</b><small>${s.removed_rows ? `${num(s.removed_rows)} removed` : 'All rows kept'}</small></div>
+    <div><span>Missing cells</span><b>${num(s.before_missing)} → ${num(s.after_missing)}</b><small>${s.before_missing > s.after_missing ? `${num(s.before_missing - s.after_missing)} filled` : 'Unchanged'}</small></div>
+    <div><span>Duplicates</span><b>${num(s.before_duplicates)} → ${num(s.after_duplicates)}</b><small>${dupRemovedNote}</small></div>
+    <div><span>Updated cells</span><b>${num(s.changed_cells ?? 0)}</b><small>${typeChanges.length ? `${num(typeChanges.length)} type fixes` : `${num(s.affected_rows ?? 0)} rows changed`}</small></div>
+  </div>`;
+  const stepsHtml = steps.length
+    ? `<div class="prep-steps-summary"><b>Changes ${applied ? 'applied' : 'planned'}</b><ul>${steps.map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`
+    : '';
+  const typeHtml = typeChanges.length
+    ? `<div class="prep-type-chips">${typeChanges.map(t => `<span class="tag purple">${esc(t.column)}: ${esc(t.before)} → ${esc(t.after)}</span>`).join('')}</div>`
+    : '';
+  const colSummaryHtml = colComparison.length
+    ? `<details class="prep-other-action"><summary>Column-by-column Before vs After (${num(colComparison.length)})</summary>
+        <div class="table-scroll prep-evidence-table"><table><thead><tr><th>Column</th><th>Status</th><th>Type (Before → After)</th><th>Missing</th><th>Distinct</th></tr></thead><tbody>
+          ${colComparison.map(c => `<tr><td><strong>${esc(c.column)}</strong></td><td>${esc(c.status)}</td><td>${esc(c.dtype_before)} → ${esc(c.dtype_after)}</td><td>${num(c.missing_before)} → ${num(c.missing_after)}</td><td>${num(c.unique_before)} → ${num(c.unique_after)}</td></tr>`).join('')}
+        </tbody></table></div></details>`
+    : '';
+  const layoutToggle = `<div class="prep-compare-bar">
+    <div class="prep-compare-legend"><span class="prep-legend-chip changed">Changed value</span>${removal ? '<span class="prep-legend-chip removed">Removed row</span>' : ''}</div>
+    <div class="prep-compare-switch" role="group" aria-label="Comparison view">
+      <button type="button" class="button small" data-prep-compare-layout="side" aria-pressed="${layout === 'side'}">Side-by-side</button>
+      <button type="button" class="button small" data-prep-compare-layout="stacked" aria-pressed="${layout === 'stacked'}">Stacked</button>
+    </div>
+  </div>`;
+  const cols = op.columns || [];
+  const beforeTitle = applied ? 'Before preprocessing (Original)' : (removal && !diff.before_changed ? 'Rows to remove' : 'Before');
+  const afterTitle = applied ? 'After preprocessing (Cleaned)' : (removal && !diff.after_changed ? 'Retained rows' : p.aligned_rows ? 'After · same rows' : 'After · cleaned order');
+  const tables = `<div class="prep-side-by-side ${layout === 'stacked' ? 'is-stacked' : ''}">
+    <section><h4>${beforeTitle}</h4>${prepTable(p.before, cols, 'Original row', null, diff.before_changed, diff.removed_positions)}</section>
+    <section><h4>${afterTitle}</h4>${prepTable(p.after, cols, p.aligned_rows ? 'Original row' : 'Cleaned row', null, diff.after_changed, null)}</section>
+  </div>`;
+  const footer = applied
+    ? `<div class="actions prep-actions">${button('Undo cleaning', 'undo', 'undo', false, state.busy)}${pageButton('Open full cleaned table', 'table', 'data', true)}${button('Dismiss', 'close', 'preprocess_result_dismiss', false, state.busy)}</div>`
+    : `<div class="actions prep-actions">${button(prepUI.section === 'filters' ? 'Back to filter' : (prepUI.section === 'clean' ? 'Cancel preview' : 'Back to issue'), '', 'preprocess_cancel')}${button(applyLabel, 'check', 'preprocess_apply', true, state.busy || !(s.affected_rows || s.changed_cells || s.removed_rows))}</div>`;
+  return `${banner}${kpis}${!applied && p.exploratory ? '<p class="hint">Whole-data cleaning updates the active table; for unbiased model evaluation, fit imputation/scaling inside training folds.</p>' : ''}${layoutToggle}${tables}${stepsHtml}${typeHtml}${colSummaryHtml}${footer}`;
+}
+
 function renderPrepPreview(p) {
-  const s = p.summary, op = p.operation;
-  const label = op.label || (s.fill_method ? `${op.operation} · ${s.fill_method}` : op.operation);
-  const summary = [`${num(s.affected_rows)} affected rows`];
-  if (s.removed_rows) summary.push(`${num(s.removed_rows)} removed`);
-  if (s.before_missing !== s.after_missing) summary.push(`Missing cells ${num(s.before_missing)} → ${num(s.after_missing)}`);
-  else if (s.changed_cells) summary.push(`${num(s.changed_cells)} changed cells`);
-  const applyLabel = p.bulk ? (p.bulk.title==='Missing values'?'Apply all missing fixes':'Apply all fixes') : 'Apply change';
-  const removal = s.removed_rows > 0;
-  return `<div class="prep-preview-summary"><b>${esc(label)}</b><span>${summary.join(' · ')}</span></div>
-    ${p.exploratory?'<p class="hint">This filter uses all active rows. Use Model preprocessing to fit it within each training split.</p>':''}
-    <div class="prep-side-by-side"><section><h4>${removal?'Rows to remove':'Before'}</h4>${prepTable(p.before,op.columns,'Active row')}</section>
-    <section><h4>${removal?'Retained rows':p.aligned_rows?'After · same rows':'After · new order'}</h4>
-    ${prepTable(p.after,op.columns,p.aligned_rows?'Active row':'New row')}</section></div>
-    <div class="actions prep-actions">${button(prepUI.section==='filters'?'Back to filter':'Back to issue','','preprocess_cancel')}
-    ${button(applyLabel,'check','preprocess_apply',true,state.busy||!s.affected_rows)}</div>`;
+  return renderBeforeAfterView(p, 'preview');
 }
 function renderFeaturePicker(plan) {
   const fields = state.dataset.fields.filter(field => field.name !== state.target);
@@ -480,6 +743,8 @@ doAction=function(action){
    const constant=document.getElementById('prep-manual-fill-constant')?.value;
    value=JSON.stringify(method==='constant'?{method,constant}:{method});
   }
+  if(operation==='Clean mixed numeric')value=JSON.stringify({mode:document.getElementById('prep-mixed-mode')?.value||'extract'});
+  if(operation==='Standardize text case')value=JSON.stringify({case:document.getElementById('prep-case-mode')?.value||'title',trim:true,clear_missing_tokens:Boolean(document.getElementById('prep-case-placeholders')?.checked)});
   if(operation==='Discretize feature')value=JSON.stringify({method:document.getElementById('prep-bin-method')?.value||'quantile',bins:Number(document.getElementById('prep-bin-count')?.value||5)});
   if(operation==='Randomize rows')value=JSON.stringify({seed:Number(document.getElementById('prep-random-seed')?.value||42)});
   if(operation==='Remove sparse feature')value=JSON.stringify({minimum_missing_fraction:Number(document.getElementById('prep-sparse-threshold')?.value||.5)});
@@ -493,13 +758,47 @@ doAction=function(action){
  }
  if(action==='prep_save_training')return cmd('training_preparation',prepUI.draft);
  if(action==='prep_train_cap'){prepUI.draft.outliers='cap_iqr';return cmd('training_preparation',prepUI.draft);}
+ if(action==='preprocess_result_dismiss')return cmd('preprocess_result_dismiss');
  return preprocessingAction(action);
 };
-document.addEventListener('click',e=>{const fixAll=e.target.closest('[data-prep-fix-all]:not(:disabled)');if(fixAll&&!state.busy){prepUI.previewSection='issues';cmd('preprocess_bulk_preview',{kind:'all',method:prepUI.bulkMethod||'median',apply_now:true});return;}const filter=e.target.closest('[data-prep-filter]'),finding=e.target.closest('[data-prep-issue]'),applyNow=e.target.closest('[data-prep-apply-now]'),bulkApply=e.target.closest('[data-prep-bulk-apply]'),bulk=e.target.closest('[data-prep-bulk-preview]'),op=e.target.closest('[data-prep-operation]');if(finding||applyNow||bulkApply||bulk||op)prepUI.previewSection='issues';if(filter){prepUI.filter=filter.dataset.prepFilter;prepUI.findingsPage=0;render();}if(finding&&!finding.disabled){
+document.addEventListener('click',e=>{
+ const smartPreview=e.target.closest('[data-prep-smart-preview]:not(:disabled)');
+ const smartApply=e.target.closest('[data-prep-smart-apply]:not(:disabled)');
+ const compareToggle=e.target.closest('[data-prep-compare-layout]');
+ if(compareToggle){prepUI.smart.compareLayout=compareToggle.dataset.prepCompareLayout;render();return;}
+ if((smartPreview||smartApply)&&!state.busy){prepUI.previewSection='clean';cmd('preprocess_smart_preview',{options:prepSmartOptionsPayload(),apply_now:Boolean(smartApply)});return;}
+ const fixAll=e.target.closest('[data-prep-fix-all]:not(:disabled)');if(fixAll&&!state.busy){prepUI.previewSection='issues';cmd('preprocess_bulk_preview',{kind:'all',method:prepUI.bulkMethod||'median',apply_now:true});return;}const filter=e.target.closest('[data-prep-filter]'),finding=e.target.closest('[data-prep-issue]'),applyNow=e.target.closest('[data-prep-apply-now]'),bulkApply=e.target.closest('[data-prep-bulk-apply]'),bulk=e.target.closest('[data-prep-bulk-preview]'),op=e.target.closest('[data-prep-operation]');if(finding||applyNow||bulkApply||bulk||op)prepUI.previewSection='issues';if(filter){prepUI.filter=filter.dataset.prepFilter;prepUI.findingsPage=0;render();}if(finding&&!finding.disabled){
   if(finding.getAttribute('aria-expanded')==='true')cmd('preprocess_close');
   else cmd('preprocess_inspect',{id:finding.dataset.prepIssue,all_outliers:finding.dataset.prepIssueScope==='all-outliers'});
 }if(bulkApply&&!bulkApply.disabled){const kind=bulkApply.dataset.prepBulkApply,operation=bulkApply.dataset.prepBulkOperation||'',method=document.querySelector('[data-prep-bulk-method]')?.value||'median',hasTargetMissing=kind==='missing'&&state.target&&state.issues.some(item=>item.title==='Missing values'&&item.columns.includes(state.target)),confirmKind=bulkApply.dataset.prepBulkConfirm,apply=()=>cmd('preprocess_bulk_preview',{kind,operation,method,apply_now:true});let warning='';if(hasTargetMissing)warning='Missing target labels will be removed rather than filled. ';if(confirmKind==='delete')warning='This removes rows from the active dataset (undo is available). ';if(confirmKind==='merge')warning='This may merge category labels (undo is available). ';if(warning){if(confirm(`${warning}Apply this fix to every currently flagged row/value?`))apply();}else apply();}if(bulk&&!bulk.disabled){const kind=bulk.dataset.prepBulkPreview,operation=bulk.dataset.prepBulkOperation||'',method=document.querySelector('[data-prep-bulk-method]')?.value||'median';cmd('preprocess_bulk_preview',{kind,operation,method});}if(applyNow&&!applyNow.disabled){const card=applyNow.closest('.prep-fill-option'),method=card?.querySelector('[data-prep-fill-method]')?.value||'auto',constant=card?.querySelector('[data-prep-fill-constant]')?.value,value=JSON.stringify(method==='constant'?{method,constant}:{method});const methodLabel=method==='constant'?`the constant value ${constant}`:method.replace('_',' ');if(confirm(`Apply ${methodLabel} filling to ${applyNow.dataset.prepColumn}? This creates an undoable dataset version.`))cmd('preprocess_apply_selected',{operation:applyNow.dataset.prepApplyNow,column:applyNow.dataset.prepColumn,value});}if(op&&!op.disabled){let value='';if(op.dataset.prepOperation==='Fill missing'){const card=op.closest('.prep-fill-option'),method=card?.querySelector('[data-prep-fill-method]')?.value||'auto',constant=card?.querySelector('[data-prep-fill-constant]')?.value;value=JSON.stringify(method==='constant'?{method,constant}:{method});}cmd('preprocess_preview',{operation:op.dataset.prepOperation,column:op.dataset.prepColumn,value});}});
-document.addEventListener('change',e=>{if(e.target.matches('[data-prep-fill-method]')){const field=e.target.closest('.prep-fill-controls')?.querySelector('[data-prep-fill-constant-wrap]');if(field)field.hidden=e.target.value!=='constant';}});
+document.addEventListener('change',e=>{
+ const smartField=e.target.dataset.prepSmartField;
+ if(smartField){
+  prepUI.smart[smartField]=e.target.type==='checkbox'?e.target.checked:e.target.value;
+  if(smartField==='mixed_numeric_mode')prepUI.smart.text_columns=null;
+  prepUI.previewSection=null;
+  render();
+  return;
+ }
+ const smartColGroup=e.target.dataset.prepSmartCol;
+ if(smartColGroup&&state.dataset){
+  const {selectedMixed,selectedText}=prepSmartColumns(state.dataset);
+  const current=new Set(smartColGroup==='mixed'?selectedMixed:selectedText);
+  if(e.target.checked)current.add(e.target.value);else current.delete(e.target.value);
+  if(smartColGroup==='mixed'){prepUI.smart.mixed_numeric_columns=[...current];prepUI.smart.text_columns=null;}
+  else prepUI.smart.text_columns=[...current];
+  prepUI.previewSection=null;
+  render();
+  return;
+ }
+ if(e.target.matches('[data-prep-fill-method]')){const field=e.target.closest('.prep-fill-controls')?.querySelector('[data-prep-fill-constant-wrap]');if(field)field.hidden=e.target.value!=='constant';}});
+document.addEventListener('input',e=>{
+ const smartField=e.target.dataset.prepSmartField;
+ if(smartField&&e.target.type!=='checkbox'&&e.target.tagName!=='SELECT'){
+  prepUI.smart[smartField]=e.target.value;
+  prepUI.previewSection=null;
+ }
+});
 document.addEventListener('change',e=>{if(e.target.id==='prep-manual-fill-method'){const field=document.getElementById('prep-manual-fill-constant-wrap');if(field)field.hidden=e.target.value!=='constant';}});
 document.addEventListener('change',e=>{if(e.target.matches('[data-prep-bulk-method]'))prepUI.bulkMethod=e.target.value;if(e.target.matches('[data-prep-outlier-issue]')){cmd('preprocess_inspect',{id:e.target.value});return;}const id=e.target.id;if(id==='prep-operation'||id==='prep-column'){
   if(id==='prep-operation')prepUI.operation=e.target.value;else prepUI.column=e.target.value;
@@ -514,4 +813,4 @@ document.addEventListener('input',e=>{const key=e.target.dataset.manualField;if(
 document.addEventListener('click',e=>{const finding=e.target.closest('[data-open-finding]');if(!finding)return;const issue=state.issues[Number(finding.dataset.openFinding)];if(issue){e.stopImmediatePropagation();beginner.issuePopup=false;prepUI.previewSection='issues';openPrepareSection('issues');cmd('preprocess_inspect',{id:issue.id});}},true);
 const preparationModal=renderModal;renderModal=function(){preparationModal();document.querySelectorAll('[data-open-finding]').forEach(button=>button.textContent='Inspect rows in Preprocessing →');};
 // Keep data inspection focused; actual cleaning now lives in the dedicated workspace.
-const preparedData=renderData;renderData=function(){const template=document.createElement('template');template.innerHTML=preparedData();if(!state.dataset)return template.innerHTML;const insight=template.content.querySelector('.dataset-insights');if(insight){const details=document.createElement('details');details.className='panel compact-data-details';details.innerHTML='<summary>Understand this dataset · row inspector & detailed column statistics</summary>';insight.replaceWith(details);details.append(insight);const tablePanel=template.content.querySelector('.toolbar')?.closest('section.panel');if(tablePanel)tablePanel.after(details);}template.content.querySelectorAll('section.panel').forEach(panel=>{if(panel.querySelector('h2')?.textContent==='Interactive Data Cleaning'){const replacement=document.createElement('section');replacement.className='panel';replacement.innerHTML=`<div class="panel-body prep-data-link"><div><h3>Ready to prepare this data?</h3><p class="hint">Review problems, inspect affected rows and preview changes in Preprocessing.</p></div>${pageButton('Open Preprocessing','shield','preprocessing',true)}</div>`;panel.replaceWith(replacement);}});const heading=template.content.querySelector('.page-title');if(heading)template.content.prepend(heading);return template.innerHTML;};
+const preparedData=renderData;renderData=function(){const html=preparedData();if(!state.dataset||(!html.includes('dataset-insights')&&!html.includes('Interactive Data Cleaning')&&!html.includes('page-title')))return html;const template=document.createElement('template');template.innerHTML=html;const insight=template.content.querySelector('.dataset-insights');if(insight){const details=document.createElement('details');details.className='panel compact-data-details';details.innerHTML='<summary>Understand this dataset · row inspector & detailed column statistics</summary>';insight.replaceWith(details);details.append(insight);const tablePanel=template.content.querySelector('.toolbar')?.closest('section.panel');if(tablePanel)tablePanel.after(details);}template.content.querySelectorAll('section.panel').forEach(panel=>{if(panel.querySelector('h2')?.textContent==='Interactive Data Cleaning'){const replacement=document.createElement('section');replacement.className='panel';replacement.innerHTML=`<div class="panel-body prep-data-link"><div><h3>Ready to prepare this data?</h3><p class="hint">Review problems, inspect affected rows and preview changes in Preprocessing.</p></div>${pageButton('Open Preprocessing','shield','preprocessing',true)}</div>`;panel.replaceWith(replacement);}});const heading=template.content.querySelector('.page-title');if(heading)template.content.prepend(heading);return template.innerHTML;};

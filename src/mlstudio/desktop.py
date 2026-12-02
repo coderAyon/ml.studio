@@ -119,6 +119,8 @@ class StudioBridge(QObject):
         self.loaded_recipe = None
         self.recipe_preview = None
         self.preprocess_detail = self.preprocess_preview = None
+        self.preprocess_result = None
+        self.preprocess_result_key = None
         self.preprocess_completed = []
         self.training_preview = None
         self.training_comparison = None
@@ -208,6 +210,9 @@ class StudioBridge(QObject):
                 "can_undo": controller.dataset.index > 0,
                 "can_redo": controller.dataset.index < len(controller.dataset.versions) - 1,
                 "visuals": visuals,
+                "smart_clean": __import__("mlstudio.quality_rules", fromlist=["inspect_smart_clean"]).inspect_smart_clean(
+                    frame, missing_cells=missing_cells, duplicate_rows=summary["duplicate_rows"]
+                ),
             }
             self._cache_key = key
             if self._chart_key != key:self.chart = ""
@@ -274,6 +279,9 @@ class StudioBridge(QObject):
             self.training_preview = None
             self.training_comparison = None
             self.preprocess_key = request_key
+        if self.preprocess_result_key != request_key:
+            self.preprocess_result = None
+            self.preprocess_result_key = request_key
         if self.visual_request_key != request_key:
             self.visual_review = None
             self.visual_batch = []
@@ -351,7 +359,7 @@ class StudioBridge(QObject):
             "lab": self.lab_result,
             "row_detail": self.row_detail if dataset else None,
             "visual_requests": {"review":self.visual_review,"results":self.visual_results,"batch":self.visual_batch},
-            "preprocessing": {"detail":self.preprocess_detail,"preview":self.preprocess_preview,"training_preview":self.training_preview,"comparison":self.training_comparison,
+            "preprocessing": {"detail":self.preprocess_detail,"preview":self.preprocess_preview,"last_result":self.preprocess_result,"training_preview":self.training_preview,"comparison":self.training_comparison,
                               "completed":[item for item in self.preprocess_completed if dataset and item.get('instance_key')==dataset.get('instance_key')],
                               "preparation":self.training_preparation()},
             "dataset_visuals": self.dataset_visual_result,
@@ -1138,7 +1146,7 @@ class StudioBridge(QObject):
                     issue_data['columns']=[column for column in frame.columns if column in outlier_columns]
                     issue_data['count']=sum(int(item.count or 0) for item in grouped)
                     issue_data['all_columns']=True
-                self.preprocess_detail=self.preprocess_preview=None
+                self.preprocess_detail=self.preprocess_preview=self.preprocess_result=None
                 def inspect():
                     detail=inspect_finding(frame,issue_data)
                     if position is not None:
@@ -1182,7 +1190,7 @@ class StudioBridge(QObject):
                 frame=controller.dataset.current_view;self.snapshot();key=controller.dataset.revision_id
                 kind=data.get('kind');operation=data.get('operation','');method=data.get('method','median')
                 target=controller.target.currentText();task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
-                self.preprocess_preview=None
+                self.preprocess_preview=self.preprocess_result=None
                 def bulk_preview():
                     return preview_bulk_change(frame,kind,operation,method,target,task)
                 def bulk_previewed(result):
@@ -1212,11 +1220,31 @@ class StudioBridge(QObject):
                     saved=active_normalizations(controller.dataset.log[:controller.dataset.index]).get(column)
                     if saved is None or saved != _operation_settings(value):
                         raise ValueError("No matching active normalization is saved for this feature. Undo or normalize it first.")
-                self.preprocess_preview=None
+                self.preprocess_preview=self.preprocess_result=None
                 def preview():return preview_change(frame,operation,column,value,target=target,task=task)
                 def previewed(result):
                     if controller.dataset and controller.dataset.revision_id==key:self.preprocess_preview=result
                 self.research._background(preview,'Before-and-after preview is ready.',previewed)
+            elif action == "preprocess_smart_preview":
+                self.training_preview=None
+                from .preprocessing import preview_smart_clean
+                if controller.dataset is None:raise ValueError("Import a dataset first.")
+                frame=controller.dataset.current_view;self.snapshot();key=controller.dataset.revision_id
+                options=data.get('options') if isinstance(data.get('options'),dict) else data
+                target=controller.target.currentText();task='regression' if controller.algorithm.currentText() in REGRESSION else 'classification'
+                self.preprocess_preview=self.preprocess_result=None
+                def smart_preview():
+                    return preview_smart_clean(frame,options,target=target,task=task)
+                def smart_previewed(result):
+                    if controller.dataset and controller.dataset.revision_id==key:
+                        self.preprocess_preview=result;self.preprocess_key=key
+                        if data.get('apply_now'):
+                            QTimer.singleShot(0,lambda:self.command('preprocess_apply','{}'))
+                msg=('Applying Smart Clean to this dataset…' if data.get('apply_now') else 'Smart Clean Before & After preview is ready.')
+                self.research._background(smart_preview,msg,smart_previewed)
+            elif action == "preprocess_result_dismiss":
+                self.preprocess_result=None
+                self.preprocess_result_key=None
             elif action == 'cleaning_receipt_export':
                 self.snapshot()
                 p=self.preprocess_preview
@@ -1240,6 +1268,7 @@ class StudioBridge(QObject):
                 if self.preprocess_key!=key or not self.preprocess_preview:
                     raise ValueError("Preview the change on the current dataset first.")
                 operations=copy.deepcopy(self.preprocess_preview['operations'])
+                preview_snapshot=copy.deepcopy(self.preprocess_preview)
                 selected_detail=copy.deepcopy(self.preprocess_detail)
                 visual_choices=dict(self.visual_choices)
                 target=controller.target.currentText()
@@ -1296,16 +1325,17 @@ class StudioBridge(QObject):
                             'Missing values':{'Fill missing','Drop missing rows'},
                             'Potential outliers':{'Cap outliers (IQR)','Remove outlier rows (IQR)'},
                             'Repeated rows':{'Remove duplicates'},
-                            'Surrounding whitespace':{'Trim whitespace'},
-                            'Equivalent category labels':{'Trim whitespace','Lowercase labels'},
+                            'Surrounding whitespace':{'Trim whitespace','Standardize text case'},
+                            'Equivalent category labels':{'Trim whitespace','Lowercase labels','Standardize text case'},
                             'Infinite numeric values':{'Replace infinity with missing'},
-                            'Possibly mixed numeric values':{'Convert to numeric'},
+                            'Possibly mixed numeric values':{'Convert to numeric','Clean mixed numeric'},
                         }
                         applied_operations=set(bulk_meta.get('applied_operations',[])) if bulk_meta else {payload.get('operation') for payload in operations}
                         if applied_operations & supported.get(issue_title,set()):
                             columns=([''] if issue_title=='Repeated rows' else (bulk_meta.get('columns') or [])) if bulk_meta else ([''] if issue_title=='Repeated rows' else (selected_detail.get('columns') or ['']))
                             _mark_completed(issue_title,columns,', '.join(sorted(applied_operations)))
                     versions=result['versions']
+                    version_before=controller.dataset.index
                     for index,(operation,proposed) in enumerate(versions):
                         final=index==len(versions)-1
                         controller.dataset.apply_precomputed(operation,proposed,
@@ -1314,6 +1344,23 @@ class StudioBridge(QObject):
                             outlier_counts=result['outlier_counts'] if final else None)
                     controller.issues=result['issues'];controller.result=None
                     self.comparison_start=None;self.preview=None
+                    steps=list(preview_snapshot.get('steps_applied') or [])
+                    if not steps and bulk_meta and bulk_meta.get('resolved_items'):
+                        steps=[f"{item.get('title','')}: {item.get('fixed_by','')}" for item in bulk_meta['resolved_items']]
+                    self.preprocess_result={
+                        'label':preview_snapshot.get('operation',{}).get('label') or preview_snapshot.get('operation',{}).get('operation','Preprocessing'),
+                        'version_before':version_before,'version_after':controller.dataset.index,
+                        'before':preview_snapshot.get('before'),'after':preview_snapshot.get('after'),
+                        'summary':preview_snapshot.get('summary') or {},'diff':preview_snapshot.get('diff') or {},
+                        'steps_applied':steps,'column_comparison':preview_snapshot.get('column_comparison') or [],
+                        'type_changes':preview_snapshot.get('type_changes') or [],
+                        'aligned_rows':preview_snapshot.get('aligned_rows',True),
+                        'after_scope':preview_snapshot.get('after_scope',''),
+                        'exploratory':bool(preview_snapshot.get('exploratory')),
+                        'kind':(bulk_meta or {}).get('kind','single'),
+                    }
+                    self.preprocess_result_key=controller.dataset.revision_id
+                    self.preprocess_key=controller.dataset.revision_id
                     self.preprocess_detail=self.preprocess_preview=None
                     revision=controller.dataset.revision_id;choice_key=tuple(sorted(visual_choices.items()))
                     self._cache_key=None
@@ -1322,7 +1369,9 @@ class StudioBridge(QObject):
                     controller.refresh_data()
                     controller.dataset.cache_guidance(controller.target.currentText(),task,result['guidance'])
                 bulk_kind=((self.preprocess_preview or {}).get('bulk') or {}).get('kind')
-                apply_msg=('Fixed all eligible data-quality issues in a new dataset version. Undo is available; the original CSV is preserved.'
+                apply_msg=('Smart Clean applied in a new dataset version. Before & After results are ready below; Undo is available.'
+                           if bulk_kind=='smart_clean' else
+                           'Fixed all eligible data-quality issues in a new dataset version. Undo is available; the original CSV is preserved.'
                            if bulk_kind=='all' else
                            'Cleaning applied as a new version. Undo is available; the original CSV is preserved.')
                 self.research._background(apply_and_profile,apply_msg,applied)
@@ -1386,11 +1435,19 @@ class StudioBridge(QObject):
             elif action == "training_preparation":
                 from .preparation_options import validate_preparation
                 if controller.dataset is None:raise ValueError("Import a dataset first.")
+                quiet = bool(data.pop("_silent", False))
+                had_dependent = any(x is not None for x in (controller.result, self.comparison_start, self.training_preview, self.training_comparison))
+                prev_prep = controller.preparation
                 controller.preparation=validate_preparation(data,controller.dataset.current_view.columns,controller.target.currentText())
                 controller.result=None;self.comparison_start=None
                 self.training_preview=None
                 self.training_comparison=None
-                self.announce("Training preparation saved. It will be fitted only on training rows; your dataset is unchanged.")
+                if quiet and not had_dependent and controller.preparation == prev_prep:
+                    return
+                if quiet and not had_dependent and controller.preparation == data:
+                    return
+                if not quiet:
+                    self.announce("Training preparation saved. It will be fitted only on training rows; your dataset is unchanged.")
             elif action == "visuals":
                 frame = controller.require_data()
                 self.visual_choices = {k:v for k,v in data.items() if k in {"x","y","category"} and v in frame}
@@ -1503,9 +1560,11 @@ class StudioBridge(QObject):
                 controller.algorithm.setCurrentText("Linear Regression" if data.get("task")=="regression" else "Logistic Regression")
             elif action == "undo":
                 controller.change_version(False)
+                self.preprocess_result = self.preprocess_result_key = None
                 self.chart = ""
             elif action == "redo":
                 controller.change_version(True)
+                self.preprocess_result = self.preprocess_result_key = None
                 self.chart = ""
             elif action == "preview":
                 frame = controller.require_data()
@@ -1732,11 +1791,21 @@ class StudioBridge(QObject):
 
     def render_dataset_visual(self):
         previous_figure,previous_chart=self.controller.figure,self.chart
+        rasterized=[]
         try:
             self.controller.figure=self.dataset_visual_figure
+            if self.dataset_visual_result and self.dataset_visual_result.get('kind')=='scatter':
+                for axis in self.dataset_visual_figure.axes:
+                    for coll in axis.collections:
+                        if not coll.get_rasterized():
+                            coll.set_rasterized(True)
+                            rasterized.append(coll)
             self.render_chart()
             self.dataset_visual_result['chart']=self.chart
-        finally:self.controller.figure,self.chart=previous_figure,previous_chart
+        finally:
+            for coll in rasterized:
+                coll.set_rasterized(False)
+            self.controller.figure,self.chart=previous_figure,previous_chart
 
     def render_visual_result(self, result):
         previous_figure, previous_chart = self.controller.figure, self.chart

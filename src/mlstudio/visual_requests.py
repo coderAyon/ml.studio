@@ -259,7 +259,7 @@ def _category_share(filtered,plan,xlabel,ylabel):
     return table,figure,insights,notes
 
 
-def execute_request(frame, plan):
+def execute_request(frame, plan, *, draw=True):
     if not isinstance(plan,dict):raise ValueError("Review a visual plan first.")
     kind=plan.get('kind');columns=plan.get('columns',[])
     if kind not in KINDS:raise ValueError("Choose a supported visualization.")
@@ -350,8 +350,9 @@ def execute_request(frame, plan):
             pairs=clean.dropna()
             if pairs.empty:raise ValueError("No rows have finite values for both columns.")
             display=pairs.sample(n=5000,random_state=42) if len(pairs)>5000 else pairs
-            axis.scatter(display.iloc[:,0],display.iloc[:,1],color='#8966dc',alpha=.6,s=16)
-            axis.set_xlabel(xlabel or columns[0]);axis.set_ylabel(ylabel or columns[1])
+            if draw:
+                axis.scatter(display.iloc[:,0],display.iloc[:,1],color='#8966dc',alpha=.6,s=16)
+                axis.set_xlabel(xlabel or columns[0]);axis.set_ylabel(ylabel or columns[1])
             corr=_number(pairs.iloc[:,0].corr(pairs.iloc[:,1])) if len(pairs)>1 else None
             table=_table(['Measure','Value'],[['Complete finite pairs',len(pairs)],['Pearson correlation',corr],['Plotted points',len(display)]])
             insights.append(f"{len(pairs):,} complete pairs. Pearson correlation: {corr:.4f}. Association does not establish causation." if corr is not None else "Correlation is undefined for constant columns or insufficient pairs.")
@@ -359,8 +360,9 @@ def execute_request(frame, plan):
         elif kind=='box':
             usable=[c for c in columns if clean[c].notna().any()]
             if not usable:raise ValueError("No finite values for a box plot.")
-            axis.boxplot([clean[c].dropna().to_numpy() for c in usable],tick_labels=usable)
-            axis.tick_params(axis='x',labelrotation=25);axis.set_xlabel(xlabel or 'Measurement');axis.set_ylabel(ylabel or 'Value')
+            if draw:
+                axis.boxplot([clean[c].dropna().to_numpy() for c in usable],tick_labels=usable)
+                axis.tick_params(axis='x',labelrotation=25);axis.set_xlabel(xlabel or 'Measurement');axis.set_ylabel(ylabel or 'Value')
             rows=[]
             for c in usable:
                 s=clean[c].dropna();q1,q3=s.quantile([.25,.75]);iqr=q3-q1

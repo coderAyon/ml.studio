@@ -52,4 +52,15 @@ document.addEventListener('pointerup',()=>columnEndDrag());document.addEventList
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&columnSize.drag){columnEndDrag(true);return;}const h=e.target.closest('[data-column-grip]');if(!h||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const name=h.dataset.columnGrip,delta=(e.shiftKey?50:8)*(e.key==='ArrowLeft'?-1:1);columnSize.selected=name;columnSize.widths.set(name,e.key==='Home'?columnSize.min:e.key==='End'?columnSize.max:Math.max(columnSize.min,Math.min(columnSize.max,columnWidth(name)+delta)));columnApply(h.closest('table'));});
 document.addEventListener('dblclick',e=>{const h=e.target.closest('[data-column-grip]');if(!h)return;e.preventDefault();columnSize.selected=h.dataset.columnGrip;columnSize.widths.set(h.dataset.columnGrip,columnMeasure(h.closest('table'),h.dataset.columnGrip));columnApply(h.closest('table'));});
 const columnSizedRender=render;
-render=function(){const host=document.querySelector('.scalable-table')?.closest('.table-scroll'),same=columnSize.instance===state?.dataset?.instance_key,position=host?[host.scrollLeft,host.scrollTop]:null;columnSizedRender();const next=document.querySelector('.scalable-table')?.closest('.table-scroll');if(next&&same&&position){next.scrollLeft=position[0];next.scrollTop=position[1];}};
+render=function(){
+  const tabKey=view?.page==='data'?view.dataTab:(view?.page==='preprocessing'?prepUI?.section:'');
+  const sameView=columnSize.instance===state?.dataset?.instance_key&&columnSize.lastPage===view?.page&&columnSize.lastTab===tabKey;
+  const host=sameView?document.querySelector('.scalable-table')?.closest('.table-scroll'):null;
+  const position=host?[host.scrollLeft,host.scrollTop]:null;
+  columnSizedRender();
+  columnSize.lastPage=view?.page||'';columnSize.lastTab=tabKey;
+  if(sameView&&position&&(position[0]||position[1])){
+    const next=document.querySelector('.scalable-table')?.closest('.table-scroll');
+    if(next){if(position[0])next.scrollLeft=position[0];if(position[1])next.scrollTop=position[1];}
+  }
+};

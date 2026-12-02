@@ -9,7 +9,9 @@ const recipeLabels = {
   auto:'Automatic', mean:'Mean', median:'Median', mode:'Most frequent', constant:'Constant',
   standard:'Standard', minmax:'Min–Max', robust:'Robust', maxabs:'Max absolute',
   log:'Natural logarithm', sqrt:'Square root', rank:'Percentile rank', yeo_johnson:'Yeo–Johnson',
-  uniform:'Equal width', quantile:'Equal frequency', kmeans:'K-means'
+  uniform:'Equal width', quantile:'Equal frequency', kmeans:'K-means',
+  extract:'Extract numbers & set text Missing', coerce:'Keep pure numbers & clear text',
+  title:'Title Case', lower:'lowercase', upper:'UPPERCASE'
 };
 
 function recipeSelect(field, label, options, value, placeholder='') {
@@ -53,7 +55,7 @@ function renderDatasetRecipe() {
     } else if (cols !== 'none') {
       controls += recipeSelect('column','Column',names,step.columns[0],cols==='optional'?'All columns':'Choose column');
     }
-    if (options.length) controls += recipeSelect(setting,{method:'Method', operator:'Operator', part:'Extract'}[setting],options,values[setting]);
+    if (options.length) controls += recipeSelect(setting,{method:'Method', operator:'Operator', part:'Extract', mode:'Mode', case:'Letter case'}[setting] || setting,options,values[setting]);
     if (step.operation==='Fill missing' && values.method==='constant') controls += field('constant','Replacement value',values.constant);
     if (step.operation==='Discretize feature') controls += field('bins','Bins',values.bins,'number');
     if (setting==='threshold') controls += field('threshold','Minimum missing share (0 to 1)',values.threshold,'number');
@@ -89,6 +91,7 @@ function renderDatasetRecipe() {
     ${review?`<section class="panel recipe-pane"><h2>${proof.selected===null?'Pipeline preview':`Step ${proof.selected+1} preview`}</h2>
       <p>${num(review.summary.before_rows)} → ${num(review.summary.after_rows)} rows · ${review.summary.before_columns} → ${review.summary.after_columns} columns · ${review.summary.before_missing} → ${review.summary.after_missing} missing cells</p>
       <div class="recipe-tables"><div><h3>Before</h3>${prepTable(review.before,[],'Row')}</div><div><h3>After</h3>${prepTable(review.after,[],'Row')}</div></div></section>`:''}
+    ${!review && state.preprocessing?.last_result ? `<section class="panel prep-review"><div class="panel-head"><h2>Preprocessed Result · Before & After</h2>${button('Dismiss','close','preprocess_result_dismiss',false,state.busy)}</div><div class="panel-body">${typeof renderBeforeAfterView==='function'?renderBeforeAfterView(state.preprocessing.last_result,'applied'):''}</div></section>` : ''}
   </section>`;
   filterRecipe();
 }

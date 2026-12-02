@@ -27,6 +27,7 @@ document.addEventListener('toggle', event => {
   if (!id || !event.target.isConnected || event.target.classList.contains('studio-file-menu')) return;
   if (event.target.open) studioDisclosures.add(id);
   else studioDisclosures.delete(id);
+  if (id === 'data-column-detail' && event.target.open && !event.target.querySelector('table')) render();
 }, true);
 
 function primaryModule(page) {
@@ -47,7 +48,12 @@ renderNav = function() {
   if (state.business?.enabled) studioBusinessNav();
   else document.querySelector('#navigation').innerHTML = studioModules.map(item).join('');
   document.querySelector('.sidebar-bottom')?.replaceChildren();
-  document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    if (el.dataset.iconRendered !== el.dataset.icon) {
+      el.innerHTML = icon(el.dataset.icon);
+      el.dataset.iconRendered = el.dataset.icon;
+    }
+  });
 };
 
 function renderStudioHome() {
@@ -77,15 +83,28 @@ const dataViews = [
 ];
 function profilingTable(dataset) {
   const show = value => value == null ? '—' : esc(typeof value === 'number' ? value.toLocaleString(undefined,{maximumSignificantDigits:7}) : value);
+  const showPercent = value => value == null ? '—' : esc(Number(value).toLocaleString(undefined,{maximumFractionDigits:1}));
+  const showCompact = value => {
+    if (value == null) return '—';
+    if (typeof value === 'number') return esc(value.toLocaleString(undefined,{maximumSignificantDigits:6}));
+    const numeric = Number(value);
+    if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(numeric) && /^-?\d+\.\d{5,}$/.test(value.trim())) {
+      return esc(numeric.toLocaleString(undefined,{maximumSignificantDigits:6}));
+    }
+    return esc(value);
+  };
   const excluded = state.preprocessing?.preparation?.excluded || [];
-  const rows = dataset.fields.map(field => `<tr><th scope="row">${esc(field.name)}</th><td><span class="studio-field-type">${esc(field.type)}</span></td>
-    <td>${field.name === state.target ? 'Prediction target' : excluded.includes(field.name)?'Excluded input':esc(field.role_hint)}</td><td>${num(field.missing)} (${show(field.missing_percent)}%)</td>
+  const rows = dataset.fields.map(field => {
+    const most = field.top_values[0]?.value;
+    return `<tr><th scope="row">${esc(field.name)}</th><td><span class="studio-field-type">${esc(field.type)}</span></td>
+    <td>${field.name === state.target ? 'Prediction target' : excluded.includes(field.name)?'Excluded input':esc(field.role_hint)}</td><td>${num(field.missing)} (${showPercent(field.missing_percent)}%)</td>
     ${['unique','mean','median','std','min','max'].map(k => `<td>${show(field[k])}</td>`).join('')}
-    <td>${esc(field.top_values[0]?.value ?? '—')}</td><td>${field.top_values.slice(0,4).map(item =>
-    `<span class="studio-frequency">${esc(item.value)} · ${num(item.count)}</span>`).join('')}</td>
+    <td class="studio-profile-most" title="${esc(most ?? '')}">${showCompact(most)}</td><td class="studio-profile-top">${field.top_values.slice(0,4).map(item =>
+    `<span class="studio-frequency" title="${esc(item.value)} · ${num(item.count)}">${showCompact(item.value)} · ${num(item.count)}</span>`).join('')}</td>
     <td><div class="actions studio-profile-actions"><select aria-label="Convert ${esc(field.name)}" data-convert-field="${esc(field.name)}" ${state.busy?'disabled':''}>
      <option value="">Convert type</option>${['numeric','text','category','datetime'].map(type=>`<option value="${type}">${type}</option>`).join('')}</select>
-    ${field.kind==='Numeric'?`<button type="button" class="text-link" data-profile-chart="${esc(field.name)}" ${state.busy?'disabled':''}>Distribution</button>`:''}</div></td></tr>`).join('');
+    ${field.kind==='Numeric'?`<button type="button" class="text-link" data-profile-chart="${esc(field.name)}" ${state.busy?'disabled':''}>Distribution</button>`:''}</div></td></tr>`;
+  }).join('');
   return `<div class="table-scroll studio-profile-table" tabindex="0" role="region" aria-label="Column statistics"><table><thead><tr>${['Column','Type','Role','Missing','Distinct','Mean','Median','Std. deviation','Minimum','Maximum','Most frequent','Top values','Actions'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -102,7 +121,9 @@ function renderStudioData() {
   const [,id,,label,description] = dataViews.find(([key]) => key===view.dataTab) || dataViews[0];
   const tabs = dataViews.map(([key,id,glyph,label]) =>
     `<button type="button" class="button small" aria-controls="studio-data-view" aria-pressed="${view.dataTab===key}" data-studio-data-tab="${id}">${icon(glyph)}${label}</button>`).join('');
-  const detail = renderWorkspaceTable(false);
+  const detail = (view.dataTab !== 'schema' || studioDisclosures.has('data-column-detail'))
+    ? renderWorkspaceTable(false)
+    : '<div class="studio-detail-placeholder"></div>';
   const body = view.dataTab==='schema' ? profilingTable(d) +
     studioDisclosure('data-column-detail','Inspect a single column',detail,'studio-profile-detail') : detail;
   const viewHeading = id === 'rows' ? '' :

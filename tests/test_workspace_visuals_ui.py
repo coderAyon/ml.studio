@@ -54,10 +54,11 @@ def test_home_and_data_are_distinct_modules(workspace_window):
     wait_for(window, "innerWidth < 1100")
     assert evaluate(window, "getComputedStyle(document.querySelector('.workspace-unified')).gridTemplateColumns.split(' ').length === 2")
     evaluate(window, "document.querySelector('[data-dataset-preview]').click(); true")
-    wait_for(window, "studioUI.page === 'dataset_visuals' && visualsHub.tab === 'table' && !!document.querySelector('.easy-dataset-table')")
-    assert evaluate(window, "!document.querySelector('[data-action=remove_dataset], #content [data-action=export_csv]')")
-    evaluate(window, "studioUI.navigate('home');document.querySelector('[data-visuals-tab=charts]').click(); true")
+    wait_for(window, "studioUI.page === 'data' && view.dataTab === 'preview' && !!document.querySelector('.easy-dataset-table')")
+    assert evaluate(window, "!document.querySelector('.studio-file-menu[open]')")
+    evaluate(window, "document.querySelector('#navigation [data-page=dataset_visuals]').click(); true")
     wait_for(window, "studioUI.page === 'dataset_visuals' && visualsHub.tab === 'charts'")
+    assert evaluate(window, "!document.querySelector('.easy-dataset-table') && !document.querySelector('[data-dataset-preview]')")
     evaluate(window, "document.querySelector('#content > .page-title [data-page=preprocessing]').click(); true")
     wait_for(window, "studioUI.page === 'preprocessing'")
     evaluate(window, "document.querySelector('.preprocessing-page > .page-title [data-page=models]').click(); true")
@@ -99,10 +100,10 @@ def test_dashboard_profile_and_responsive_chart_settings(workspace_window):
 def test_explore_draws_on_demand_and_refreshes_a_reimported_file(workspace_window):
     window = workspace_window
     evaluate(window, "document.querySelector('[data-dataset-preview]').click();true")
-    wait_for(window, "visualsHub.tab==='table' && !!document.querySelector('.easy-dataset-table')")
+    wait_for(window, "studioUI.page==='data' && !!document.querySelector('.easy-dataset-table')")
     assert evaluate(window, "datasetVisual.autoKey==='' && !state.dataset_visuals")
-    evaluate(window, "document.querySelector('[data-visuals-action=charts]').click();true")
-    wait_for(window, "state.dataset_visuals?.kind==='histogram' && !state.busy")
+    evaluate(window, "document.querySelector('#navigation [data-page=dataset_visuals]').click();true")
+    wait_for(window, "state.dataset_visuals?.kind==='histogram' && !state.busy && !document.querySelector('.easy-dataset-table')")
     controller = window.controller
     replacement = pd.DataFrame({'distance': [1., 2., 3.], 'time': [2., 5., 7.]})
     replacement.to_csv(controller.source, index=False)
@@ -1756,3 +1757,59 @@ def test_workflow_node_hover_remove_cross_deletes_node_and_supports_undo(workspa
 
     evaluate(window, "document.querySelector('[data-flow-action=undo]').click(); true")
     wait_for(window, "document.querySelectorAll('[data-flow-node]').length === 2 && document.querySelectorAll('[data-flow-edge]').length === 1")
+
+
+def test_smart_clean_shows_before_and_after_after_applying_and_supports_undo(workspace_window, tmp_path):
+    from mlstudio.analyzer import analyze
+
+    window = workspace_window
+    dirty = pd.DataFrame({
+        "name": [" rahim ", "KARIM", "ayesha", "RAHIM", None],
+        "city": ["dhaka", "Dhaka", "sylhet", "DHAKA", "  dhaka "],
+        "age": [25, "30 yrs", "abc", "25", None],
+        "score": ["80", "90", "N/A", "80", "100"],
+    })
+    source = tmp_path / "dirty_mixed.csv"
+    dirty.to_csv(source, index=False)
+    controller = window.controller
+    controller.source = str(source)
+    controller.dataset = DatasetVersions(dirty)
+    controller.issues = analyze(dirty)
+    controller.refresh_data()
+    window.bridge.publish()
+
+    evaluate(window, "studioUI.navigate('preprocessing'); true")
+    wait_for(window, "!!document.querySelector('[data-prep-section=clean]')")
+    evaluate(window, "document.querySelector('[data-prep-section=clean]').click(); true")
+    wait_for(window, "!!document.querySelector('.prep-smart-panel') && !!document.querySelector('[data-prep-smart-apply]')")
+
+    assert evaluate(window, """(() => {
+        const panel = document.querySelector('.prep-smart-panel');
+        return panel.textContent.includes('age') && panel.textContent.includes('name');
+    })()""")
+
+    evaluate(window, "document.querySelector('[data-prep-smart-preview]').click(); true")
+    wait_for(window, "state.preprocessing.preview?.bulk?.kind === 'smart_clean' && !state.busy")
+    assert evaluate(window, "state.dataset.version === 0 && document.querySelectorAll('.prep-side-by-side table').length === 2")
+
+    evaluate(window, "document.querySelector('[data-prep-smart-apply]').click(); true")
+    wait_for(window, "state.dataset.version === 1 && !!state.preprocessing.last_result && !state.busy", timeout=30)
+
+    assert evaluate(window, """(() => {
+        const review = document.querySelector('.prep-review');
+        return !!review
+            && review.textContent.includes('Version 0 → Version 1')
+            && review.textContent.includes('Before preprocessing (Original)')
+            && review.textContent.includes('After preprocessing (Cleaned)')
+            && review.querySelectorAll('.prep-cell-changed').length >= 6
+            && review.querySelectorAll('.prep-row-removed').length === 1
+            && document.documentElement.scrollWidth <= window.innerWidth + 1;
+    })()""")
+
+    assert controller.dataset.current.shape[0] == 4
+    assert controller.dataset.current["name"].tolist() == ["Rahim", "Karim", "Ayesha", "Ayesha"]
+    assert int(controller.dataset.current.isna().sum().sum()) == 0
+
+    evaluate(window, "document.querySelector('.prep-review [data-action=undo]').click(); true")
+    wait_for(window, "state.dataset.version === 0 && !state.preprocessing.last_result && !state.busy")
+    assert controller.dataset.current.shape[0] == 5

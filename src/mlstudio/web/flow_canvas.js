@@ -4,16 +4,12 @@ const flowUI={selected:null,search:'',collapsed:new Set(),connect:null,drag:null
 const flowPreprocessDefault={imputation:'none',categorical_imputation:'none',scaling:'none',outliers:'keep',excluded:[],constant_value:0,categorical_constant:'Missing',knn_neighbors:5,category_min_count:1,missing_indicators:false,discretization:'none',bins:5,remove_constant:false,feature_selection:'none',selection_k:10,pca_components:2,categorical_encodings:{},text_max_features:100};
 minimalNavigation.splice(0,minimalNavigation.length,['home','grid','Home'],['data','database','My dataset'],['dataset_visuals','chart','Visuals'],['workflow','flow','Workflow'],['preprocessing','filter','Prepare data'],['models','brain','Train & compare'],['results','box','My results'],['advanced','layers','More tools']);
 const flowMinimalGroup=minimalGroup;minimalGroup=function(page){return page==='workflow'?'workflow':page==='analytics'?'dataset_visuals':flowMinimalGroup(page);};
-studentPages.dataset_visuals=['Visuals','Explore charts, ask questions, and inspect the data table.'];
+studentPages.dataset_visuals=['Visuals','Explore charts and ask questions about your dataset.'];
 studentPages.workflow=['Workflow','Drag steps into the canvas. Connect them to see real outputs.'];
-const originalFlowNavigate=navigate;navigate=function(page){if(page==='analytics'){visualsHub.tab='questions';page='dataset_visuals';}return originalFlowNavigate(page);};studioUI.navigate=navigate;
+const originalFlowNavigate=navigate;navigate=function(page){if(page==='analytics'){visualsHub.tab='questions';page='dataset_visuals';}else if(page==='dataset_visuals'){visualsHub.tab='charts';}return originalFlowNavigate(page);};studioUI.navigate=navigate;
 const chartsHubRender=renderDatasetVisuals;
 function renderVisualsHub(){
  const prepare = state.dataset ? pageButton('Prepare data','filter','preprocessing') : '';
- if (visualsHub.tab === 'table') {
-   const charts = `<button class="button" data-visuals-action="charts">${icon('chart')}View charts</button>`;
-   return title('Data table', 'Inspect rows and choose visible columns.', charts + prepare) + renderWorkspaceTable();
- }
  const questions=visualsHub.tab==='questions';
  if (!state.dataset && !questions) return title('Explore','')+
    workspaceCover('Explore a dataset',button('Import dataset','upload','import',true,state.busy),
@@ -22,11 +18,11 @@ function renderVisualsHub(){
  t.innerHTML=questions?renderAnalytics():chartsHubRender();
  t.content.querySelectorAll('.page-title').forEach(n=>n.remove());
  const actions=questions?`<button class="button" data-visuals-action="charts">${icon('chart')}View charts</button>`:
-   `<button class="button" data-dataset-preview>${icon('table')}Data table</button><button class="button" data-visuals-action="questions">${icon('search')}Ask a question</button>`;
+   `<button class="button" data-visuals-action="questions">${icon('search')}Ask a question</button>`;
  return title('Visuals',questions?'Describe the result you want to see, then review the chart plan.':'',actions+prepare)+t.innerHTML;
 }
 window.studioPages.dataset_visuals=renderVisualsHub;
-document.addEventListener('click',e=>{const dataPreview=e.target.closest('[data-dataset-preview]');if(dataPreview){e.preventDefault();e.stopImmediatePropagation();visualsHub.tab='table';view.dataTab='preview';navigate('dataset_visuals');return;}const action=e.target.closest('[data-visuals-action]');if(action){e.preventDefault();e.stopImmediatePropagation();visualsHub.tab=action.dataset.visualsAction;render();return;}const tab=e.target.closest('[data-visuals-tab]');if(!tab)return;e.preventDefault();e.stopImmediatePropagation();visualsHub.tab=tab.dataset.visualsTab;if(visualsHub.tab==='table')view.dataTab='preview';if(tab.dataset.page)navigate(tab.dataset.page);else render();},true);
+document.addEventListener('click',e=>{const dataPreview=e.target.closest('[data-dataset-preview]');if(dataPreview){e.preventDefault();e.stopImmediatePropagation();view.dataTab='preview';navigate('data');return;}const action=e.target.closest('[data-visuals-action]');if(action){e.preventDefault();e.stopImmediatePropagation();visualsHub.tab=action.dataset.visualsAction==='table'?'charts':action.dataset.visualsAction;render();return;}const tab=e.target.closest('[data-visuals-tab]');if(!tab)return;e.preventDefault();e.stopImmediatePropagation();const nextTab=tab.dataset.visualsTab;if(nextTab==='table'){view.dataTab='preview';navigate('data');return;}if(tab.dataset.page)navigate(tab.dataset.page);visualsHub.tab=nextTab;render();},true);
 function flowGraph(){return state.workflow;}
 function renderWorkflowAudit(graph, flow) {
   const nodes = Object.entries(graph.nodes);
@@ -324,7 +320,7 @@ renderWorkflow=function(){const g=flowGraph(),flow=state.flow,selected=g.nodes[f
 function flowCanvasPoint(e){const canvas=document.querySelector('.wf-canvas'),r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left+canvas.scrollLeft)/flowUI.zoom,y:(e.clientY-r.top+canvas.scrollTop)/flowUI.zoom};}
 function flowSelect(id){flowUI.selected=id;flowUI.inspector=true;flowUI.inspectorTab=null;render();}
 function flowDeleteNode(id){if(!id||!flowGraph().nodes[id])return;flowChange(g=>{delete g.nodes[id];g.edges=g.edges.filter(([x,y])=>x!==id&&y!==id);});if(flowUI.selected===id){flowUI.selected=null;flowUI.inspector=false;}render();}
-document.addEventListener('click',e=>{const tab=e.target.closest('[data-visuals-tab]');if(tab){visualsHub.tab=tab.dataset.visualsTab;if(visualsHub.tab==='table')view.dataTab='preview';if(tab.dataset.page){navigate(tab.dataset.page);return;}render();return;}if(view.page!=='workflow')return;const removeNode=e.target.closest('[data-flow-remove]');if(removeNode&&!removeNode.disabled){e.stopPropagation();flowDeleteNode(removeNode.dataset.flowRemove);return;}const item=e.target.closest('[data-flow-kind]'),action=e.target.closest('[data-flow-action]'),category=e.target.closest('[data-flow-category]'),activate=e.target.closest('[data-flow-activate]'),output=e.target.closest('[data-flow-export]');
+document.addEventListener('click',e=>{if(view.page!=='workflow')return;const removeNode=e.target.closest('[data-flow-remove]');if(removeNode&&!removeNode.disabled){e.stopPropagation();flowDeleteNode(removeNode.dataset.flowRemove);return;}const item=e.target.closest('[data-flow-kind]'),action=e.target.closest('[data-flow-action]'),category=e.target.closest('[data-flow-category]'),activate=e.target.closest('[data-flow-activate]'),output=e.target.closest('[data-flow-export]');
  if(item&&!item.disabled){const n=Object.values(flowGraph().nodes).length;flowAdd(item.dataset.flowKind,70+(n%5)*210,90+Math.floor(n/5)*230);}
  if(category){const g=category.dataset.flowCategory;flowUI.collapsed.has(g)?flowUI.collapsed.delete(g):flowUI.collapsed.add(g);render();}
  if(activate){cmd('flow_activate',{id:activate.dataset.flowActivate});setTimeout(()=>navigate('models'),100);}

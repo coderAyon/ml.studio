@@ -237,6 +237,20 @@ class Transformation:
                 result[column] = series.map(lambda x: x.strip() if isinstance(x, str) else x)
             elif self.operation == "Lowercase labels":
                 result[column] = series.map(lambda x: x.lower() if isinstance(x, str) else x)
+            elif self.operation == "Standardize text case":
+                from .quality_rules import standardize_text_series
+                cfg = settings if isinstance(settings, dict) else {}
+                result[column] = standardize_text_series(
+                    series,
+                    case=str(cfg.get("case", "title")),
+                    trim=bool(cfg.get("trim", True)),
+                    clear_missing_tokens=bool(cfg.get("clear_missing_tokens", False)),
+                    clear_numbers=bool(cfg.get("clear_numbers", False)),
+                )
+            elif self.operation == "Clean mixed numeric":
+                from .quality_rules import parse_mixed_numeric
+                cfg = settings if isinstance(settings, dict) else {}
+                result[column] = parse_mixed_numeric(series, mode=str(cfg.get("mode", "extract")))
             elif self.operation == "Convert to numeric":
                 result[column] = pd.to_numeric(series, errors="raise")
             elif self.operation == "Convert to text":
